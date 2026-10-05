@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Quản trị · VMU Map</title>
+    <link rel="icon" href="assets/vmu-logo.png" />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="css/admin.css" />
+    <script defer src="vendor/leaflet/leaflet.js"></script>
+    <script type="module" src="js/admin.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./"
+        ><img src="assets/vmu-logo.png" alt="Logo VMU" /><span
+          >VMU <b>Map</b><small>QUẢN TRỊ HỆ THỐNG</small></span
+        ></a
+      ><a href="./">Mở bản đồ ↗</a>
+    </header>
+    <main>
+      <section class="intro">
+        <div>
+          <span class="eyebrow">QUẢN LÝ DỮ LIỆU</span>
+          <h1>Quản trị bản đồ khuôn viên</h1>
+          <p>Cập nhật địa điểm, điểm đến và trạng thái đường đi bộ.</p>
+        </div>
+        <button id="logout" hidden>Đăng xuất</button>
+      </section>
+      <p id="notice" class="notice" role="status">Đang tải dữ liệu…</p>
+      <section id="login-panel" class="card login-panel">
+        <div>
+          <h2>Đăng nhập quản trị</h2>
+          <p>Tài khoản phải được cấp quyền quản trị trong hệ thống.</p>
+          <p id="setup-note" hidden>
+            Chưa kết nối Supabase. Bản dưới đây chỉ để xem dữ liệu. Xem
+            <a href="huong-dan.html">hướng dẫn cấu hình</a> để bật đăng nhập và
+            lưu trực tuyến.
+          </p>
+        </div>
+        <form id="login-form">
+          <label
+            >Email<input
+              id="email"
+              type="email"
+              required
+              autocomplete="username" /></label
+          ><label
+            >Mật khẩu<input
+              id="password"
+              type="password"
+              required
+              autocomplete="current-password" /></label
+          ><button id="login" type="submit">Đăng nhập</button>
+        </form>
+      </section>
+      <section class="stats" aria-label="Tổng quan">
+        <article>
+          <strong id="place-count">—</strong><span>Địa điểm</span>
+        </article>
+        <article>
+          <strong id="road-count">—</strong><span>Đoạn đường</span>
+        </article>
+        <article>
+          <strong id="closed-count">—</strong><span>Đoạn đang đóng</span>
+        </article>
+        <article>
+          <strong id="sync-state">Chưa kết nối</strong
+          ><span>Trạng thái dữ liệu</span>
+        </article>
+      </section>
+      <div class="workspace">
+        <section class="card">
+          <div class="section-title">
+            <h2>Địa điểm</h2>
+            <button id="new-place" disabled>+ Thêm</button>
+          </div>
+          <label
+            >Tìm địa điểm<input
+              id="place-search"
+              type="search"
+              placeholder="A4, thư viện, kinh tế…"
+          /></label>
+          <div id="place-list" class="place-list"></div>
+        </section>
+        <section class="card">
+          <h2>Thông tin địa điểm</h2>
+          <form id="place-form">
+            <fieldset id="editor" disabled>
+              <input id="place-id" type="hidden" /><label
+                >Tên địa điểm<input
+                  id="place-name"
+                  required
+                  maxlength="250" /></label
+              ><label
+                >Nhãn trên bản đồ<input
+                  id="place-label"
+                  maxlength="100" /></label
+              ><label
+                >Loại địa điểm<select id="place-category">
+                  <option>Tòa nhà</option>
+                  <option>Thư viện</option>
+                  <option>Thể thao</option>
+                  <option>Cảnh quan</option>
+                  <option>Cổng</option>
+                </select></label
+              >
+              <div class="two-cols">
+                <label
+                  >Vĩ độ<input
+                    id="place-lat"
+                    type="number"
+                    step="any"
+                    min="-90"
+                    max="90"
+                    required /></label
+                ><label
+                  >Kinh độ<input
+                    id="place-lng"
+                    type="number"
+                    step="any"
+                    min="-180"
+                    max="180"
+                    required
+                /></label>
+              </div>
+              <label
+                >Nút đường đích<select id="place-node" required></select></label
+              ><label
+                >Ghi chú điểm đến<input
+                  id="place-arrival"
+                  maxlength="250"
+                  placeholder="Ví dụ: Đường phía trước tòa A4"
+              /></label>
+              <p class="hint">
+                Bấm bản đồ để đặt tọa độ địa điểm và chọn nút đường gần nhất.
+                Nút đường đích có thể đổi riêng để dẫn đến đúng phía tòa nhà.
+              </p>
+              <div class="actions">
+                <button type="submit">Cập nhật bản nháp</button
+                ><button id="delete-place" type="button" class="danger">
+                  Xóa địa điểm
+                </button>
+              </div>
+            </fieldset>
+          </form>
+        </section>
+        <section class="card map-card">
+          <h2>Vị trí và mạng đường</h2>
+          <div id="admin-map" aria-label="Bản đồ chỉnh sửa địa điểm"></div>
+          <p class="hint">
+            Màu đỏ: đường đang đóng. Nhãn điểm là tên địa điểm; đường đích được
+            đánh dấu màu cam.
+          </p>
+        </section>
+      </div>
+      <section class="card">
+        <div class="section-title">
+          <h2>Trạng thái đường đi bộ</h2>
+          <label
+            >Tìm đoạn đường<input
+              id="road-search"
+              type="search"
+              placeholder="Tên đường hoặc ID…"
+          /></label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Đoạn đường</th>
+                <th>Chiều dài</th>
+                <th>Trạng thái</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="road-list"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card publish">
+        <div>
+          <h2>Lưu dữ liệu dùng chung</h2>
+          <p id="draft-status">Chưa có thay đổi.</p>
+          <p class="hint">
+            Cập nhật bản nháp chưa thay đổi bản đồ công khai. Bấm Lưu trực tuyến
+            để áp dụng cho mọi người sau khi họ tải lại bản đồ.
+          </p>
+        </div>
+        <div class="actions">
+          <button id="publish" disabled>Lưu trực tuyến</button
+          ><button id="reload-data">Tải lại dữ liệu</button
+          ><button id="export-data">Xuất campus.json</button
+          ><label class="file-button"
+            >Nhập dữ liệu<input
+              id="import-data"
+              type="file"
+              accept="application/json,.json"
+              disabled
+          /></label>
+        </div>
+      </section>
+    </main>
+    <footer>
+      VMU Map · Dữ liệu địa lý OpenStreetMap ·
+      <a href="huong-dan.html">Hướng dẫn triển khai</a>
+    </footer>
+  </body>
+</html>

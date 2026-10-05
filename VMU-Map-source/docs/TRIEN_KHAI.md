@@ -1,0 +1,69 @@
+# Triển khai VMU Map
+
+## Các thư mục đưa lên GitHub
+
+```text
+public/             index.html, admin.html, huong-dan.html và config.json mẫu
+  js/               Logic tìm đường, kết nối Supabase, quản trị và định vị
+  css/              Giao diện bản đồ và quản trị
+  assets/           Logo VMU
+scripts/            Build website và đóng gói mã nguồn
+tests/              Kiểm thử với đồ thị giả lập, không chứa bản đồ trường
+database/           schema.sql: cấu trúc bảng và chính sách RLS
+docs/               Hướng dẫn triển khai
+package.json        Lệnh chạy và các thư viện
+package-lock.json   Phiên bản thư viện cố định
+server.mjs          Máy chủ dùng khi chạy local
+start-local.cmd     Chạy trên Windows
+vercel.json         Cấu hình build, output và HTTP headers
+.env.example        Mẫu cấu hình không chứa khóa thực
+.gitignore          Loại tệp riêng và thư mục sinh tự động
+.vercelignore       Loại dữ liệu local khi triển khai bằng Vercel CLI
+```
+
+Website đọc bản đồ từ bản ghi `campus` trong bảng `map_settings` của Supabase. Repository và bản build không chứa dữ liệu địa điểm, mạng đường hay bản chụp OSM. Ảnh nền đường phố và vệ tinh được tải từ OpenStreetMap và Esri.
+
+`local-backup/` giữ dữ liệu cũ, nguồn OSM và báo cáo trên máy này. Thư mục đó được bỏ qua khi dùng Git và khi đóng gói. Không tải thủ công thư mục này lên GitHub. `node_modules/`, `dist/`, `artifacts/`, `.qa/`, `.env.local` cũng không tải lên.
+
+## Chạy local
+
+Yêu cầu Node.js 22 trở lên. Sao chép `.env.example` thành `.env.local`, điền `SUPABASE_URL` và `SUPABASE_PUBLISHABLE_KEY`, sau đó:
+
+```sh
+npm ci
+npm test
+npm run build
+npm run dev
+```
+
+Bản đồ: http://127.0.0.1:5173/ ; quản trị: http://127.0.0.1:5173/admin.html.
+Build kiểm tra cấu hình và tạo lại `dist/` để không giữ dữ liệu của bản build cũ.
+
+## Supabase và nhập dữ liệu lần đầu
+
+Với dự án Supabase mới, chạy `database/schema.sql` một lần trong SQL Editor; tạo tài khoản trong Authentication → Users và thêm UUID tài khoản vào `admin_users` theo lệnh mẫu ở cuối tệp. Với dự án đã cấu hình thì không chạy lại schema.
+
+Nếu bảng `map_settings` chưa có bản ghi `campus`, đăng nhập trang quản trị → Nhập JSON → chọn `local-backup/map/campus.json` trên máy này → Lưu trực tuyến. Sau khi lưu, tải lại trang bản đồ. Với máy khác, dùng tệp xuất JSON từ quản trị hoặc bản sao lưu riêng của bạn. Tệp dữ liệu chỉ dùng để nhập vào Supabase, không đưa vào repository.
+
+Người xem được đọc bản đồ. Chỉ tài khoản có trong `admin_users` được ghi dữ liệu theo RLS. Phiên đăng nhập quản trị giữ trong bộ nhớ, cần đăng nhập lại khi tải trang hoặc hết hạn. Chỉ dùng publishable key trên frontend; không dùng secret key, service-role key hoặc mật khẩu cơ sở dữ liệu.
+
+Nếu mất kết nối hoặc Supabase chưa có dữ liệu, website hiển thị thông báo; không dùng bản đồ dự phòng trong mã nguồn.
+
+## GitHub và Vercel
+
+Giải nén `artifacts/VMU-Map-source.zip` và tải **nội dung bên trong** lên repository riêng tư `vmu-map`. `package.json` và `vercel.json` phải nằm ở gốc repository.
+
+Trong Vercel, Import Git Repository và cấu hình:
+
+| Mục              | Giá trị        |
+| ---------------- | -------------- |
+| Framework Preset | Other          |
+| Root Directory   | Gốc repository |
+| Install Command  | npm ci         |
+| Build Command    | npm run build  |
+| Output Directory | dist           |
+| Node.js          | 22 trở lên     |
+
+Trước khi Deploy, thêm hai Environment Variables `SUPABASE_URL` và `SUPABASE_PUBLISHABLE_KEY` với giá trị từ `.env.local`; áp dụng cho Production và Preview. Nếu thay đổi biến, triển khai lại để tạo `config.json` mới.
+
+Sau triển khai, kiểm tra trang bản đồ, tìm đường và `/admin.html`. Dữ liệu đã lưu ở Supabase dùng chung giữa local và Vercel; không cần tải JSON lên Vercel.

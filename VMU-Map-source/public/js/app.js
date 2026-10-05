@@ -1,0 +1,893 @@
+import { prepareGraph, findRoute, nearestNode } from "./routing.js";
+import { getDevicePosition, locationErrorMessage } from "./location.js";
+import { createPlayback } from "./simulation.js";
+import { createDataService } from "./data-service.js";
+const $ = (id) => document.getElementById(id);
+const tooltipText = (text) => {
+  const el = document.createElement("span");
+  el.textContent = text;
+  return el;
+};
+const status = (text, error = false) => {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+};
+let data,
+  graph,
+  map,
+  routeLayer,
+  networkLayer,
+  gpsMarker,
+  currentResult,
+  currentGps = null,
+  filter = "all",
+  markers = new Map();
+let baseGraph,
+  mapStart = null,
+  pickedMarker,
+  simulationLayer,
+  closureLayer,
+  mapMode = "",
+  networkVisible = false,
+  blockedEdges = new Set();
+const fmt = (m) =>
+  m >= 1000
+    ? (m / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + " km"
+    : Math.round(m) + " m";
+const normalize = (s) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .toLowerCase();
+const place = (id) => data.places.find((p) => p.id === id);
+const title = (p) =>
+  p.name
+    .replace("Đại học Hàng hải Việt Nam", "")
+    .replace("Đại học Hàng hải", "")
+    .trim();
+function reset() {
+  playback.clear();
+  simulationLayer?.clearLayers();
+  if (map && routeLayer && !map.hasLayer(routeLayer)) routeLayer.addTo(map);
+  $("simulation").hidden = true;
+  routeLayer?.clearLayers();
+  currentResult = null;
+  $("result").hidden = true;
+}
+function endpoint(which) {
+  if (which === "start" && $("start").value === "map") return mapStart;
+  if (which === "start" && $("start").value === "gps")
+    return {
+      name: "Vị trí của tôi",
+      nodeId: currentGps.node.id,
+      accessDistance: Math.round(currentGps.distance),
+      lat: currentGps.point.lat,
+      lng: currentGps.point.lng,
+    };
+  return place($(which).value);
+}
+function options() {
+  for (const id of ["start", "goal"]) {
+    const select = $(id);
+    select.replaceChildren();
+    for (const p of data.places) select.add(new Option(title(p), p.id));
+  }
+  const first = data.places.find((p) => p.name === "A6") || data.places[0],
+    goal =
+      data.places.find((p) => p.category === "Thư viện") ||
+      data.places[1] ||
+      first;
+  $("start").value = first.id;
+  $("goal").value = goal.id;
+}
+function list() {
+  const query = normalize($("search").value);
+  const found = data.places.filter(
+    (p) =>
+      (filter === "all" || p.category === filter) &&
+      normalize(p.name).includes(query),
+  );
+  $("places").replaceChildren();
+  $("place-count").textContent = found.length;
+  for (const p of found) {
+    const button = document.createElement("button");
+    button.className = "place";
+    const symbol = document.createElement("span");
+    symbol.className = "place-symbol";
+    symbol.textContent =
+      p.category === "Thư viện" ? "▤" : p.category === "Thể thao" ? "◉" : "▥";
+    const text = document.createElement("span"),
+      name = document.createElement("strong"),
+      sub = document.createElement("small");
+    name.textContent = title(p);
+    sub.textContent =
+      p.category +
+      (p.annotationSource ? " · ghi chú công năng" : " · dữ liệu OSM");
+    text.append(name, sub);
+    const chevron = document.createElement("span");
+    chevron.className = "chevron";
+    chevron.textContent = "›";
+    button.append(symbol, text, chevron);
+    button.onclick = () => {
+      choose(p.id, "goal");
+      map.setView([p.lat, p.lng], 18);
+      markers.get(p.id)?.openPopup();
+    };
+    $("places").append(button);
+  }
+  if (!found.length) {
+    const e = document.createElement("p");
+    e.className = "empty";
+    e.textContent = "Không tìm thấy địa điểm. Thử tên như A6 hoặc thư viện.";
+    $("places").append(e);
+  }
+  const old = $("goal").value;
+  $("goal").replaceChildren();
+  for (const p of data.places.filter((p) => normalize(p.name).includes(query)))
+    $("goal").add(new Option(title(p), p.id));
+  if ([...$("goal").options].some((o) => o.value === old))
+    $("goal").value = old;
+}
+function choose(id, which) {
+  setMapMode("");
+  if (which === "goal") {
+    $("search").value = "";
+    list();
+  }
+  $(which).value = id;
+  syncPickedMarker();
+  reset();
+  status("Đã chọn " + title(place(id)) + ". Bấm Tìm đường để xem tuyến.");
+}
+function renderRoute() {
+  reset();
+  const a = endpoint("start"),
+    b = endpoint("goal");
+  if (!a || !b) {
+    status("Hãy chọn đủ điểm bắt đầu và điểm đến.", true);
+    return;
+  }
+  setMapMode("");
+  const result = findRoute(graph, a.nodeId, b.nodeId, "astar", {
+    captureSteps: true,
+  });
+  playback.load(result.steps);
+  $("simulation").hidden = false;
+  $("sim-caption").textContent =
+    "Chọn Chạy hoặc Từng bước để xem A* tìm tuyến.";
+  $("sim-values").textContent =
+    "g: chi phí đã đi · h: ước lượng còn lại · f = g + h (mét).";
+  $("sim-frontier").replaceChildren();
+  const comparison = findRoute(graph, a.nodeId, b.nodeId, "dijkstra");
+  currentResult = {
+    start: a.name,
+    goal: b.name,
+    astar: result,
+    dijkstra: comparison,
+    blockedEdgeIds: [...blockedEdges],
+    source: data.source,
+  };
+  if (!result.path.length) {
+    status(
+      blockedEdges.size
+        ? "Không tìm thấy đường đi với các đoạn đang đóng. Hãy mở lại đoạn đường hoặc chọn điểm khác. Có thể xem mô phỏng quá trình tìm kiếm bên dưới."
+        : "Không tìm thấy đường đi. Hai điểm chưa được nối trong dữ liệu OpenStreetMap. Hãy thử địa điểm khác.",
+      true,
+    );
+    return;
+  }
+  const line = result.path.map((id) => {
+    const n = graph.nodes.get(id);
+    return [n.lat, n.lng];
+  });
+  if (line.length > 1) {
+    L.polyline(line, {
+      color: "#fff",
+      weight: 10,
+      opacity: 0.95,
+      interactive: false,
+    }).addTo(routeLayer);
+    L.polyline(line, {
+      color: "#007f81",
+      weight: 6,
+      opacity: 1,
+      interactive: false,
+    }).addTo(routeLayer);
+  }
+  for (const [n, type, label] of [
+    [graph.nodes.get(a.nodeId), "start", "A"],
+    [graph.nodes.get(b.nodeId), "goal", "B"],
+  ])
+    L.marker([n.lat, n.lng], {
+      icon: L.divIcon({
+        className: "",
+        html: `<div class="pin ${type}">${label}</div>`,
+        iconSize: [25, 25],
+        iconAnchor: [12, 12],
+      }),
+      zIndexOffset: 900,
+    }).addTo(routeLayer);
+  if (line.length > 1)
+    map.fitBounds(L.latLngBounds(line), { padding: [75, 85], maxZoom: 18 });
+  else map.setView(line[0], 18);
+  $("distance").textContent = fmt(result.totalDistance);
+  $("duration").textContent =
+    result.totalDistance === 0
+      ? "0 phút"
+      : Math.max(1, Math.ceil(result.totalDistance / 80)) + " phút";
+  $("route-names").textContent = a.name + " → " + b.name;
+  $("arrival-note").textContent = b.arrivalLabel
+    ? `Điểm đến: ${b.arrivalLabel}. Đầu tuyến cách điểm chọn ~${a.accessDistance} m (đường thẳng). Tuyến kết thúc trên đường phía trước tòa, chưa bao gồm đoạn đi vào cửa tòa nhà.`
+    : `Tuyến đến nút đường gần địa điểm. Đầu tuyến cách điểm chọn ~${a.accessDistance} m; cuối tuyến cách địa điểm ~${b.accessDistance} m (đường thẳng). Đoạn tiếp cận này chưa xác minh và không tính vào khoảng cách tuyến.`;
+  $("steps").replaceChildren();
+  let segments = [];
+  for (const e of result.edges) {
+    const last = segments.at(-1);
+    if (last?.name === e.name) last.distance += e.distance;
+    else segments.push({ name: e.name, distance: e.distance });
+  }
+  for (const s of segments) {
+    const li = document.createElement("li");
+    li.textContent = s.name + " · " + fmt(s.distance);
+    $("steps").append(li);
+  }
+  if (!segments.length) {
+    const li = document.createElement("li");
+    li.textContent = "Hai địa điểm ánh xạ vào cùng một nút đường.";
+    $("steps").append(li);
+  }
+  $("metrics").textContent =
+    `A*: ${result.expandedNodes} nút mở rộng · ${result.executionTimeMs.toFixed(2)} ms. Dijkstra: ${comparison.expandedNodes} nút · ${comparison.executionTimeMs.toFixed(2)} ms. Chênh lệch khoảng cách: ${Math.abs(comparison.totalDistance - result.totalDistance).toFixed(6)} m.`;
+  $("trace").replaceChildren();
+  for (const t of result.trace) {
+    const tr = document.createElement("tr");
+    for (const value of [
+      t.nodeId,
+      t.g.toFixed(1),
+      t.h.toFixed(1),
+      t.f.toFixed(1),
+    ]) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.append(td);
+    }
+    $("trace").append(tr);
+  }
+  $("result").hidden = false;
+  status(
+    result.totalDistance === 0
+      ? "Hai điểm dùng chung nút đường; xem lưu ý tiếp cận bên dưới."
+      : "Đã tìm được tuyến ngắn nhất trên mạng đường OSM.",
+  );
+}
+const playback = createPlayback({
+  delay: () => Number($("sim-speed").value),
+  onFrame: drawSimulationFrame,
+  onState: ({ index, total, playing }) => {
+    $("sim-play").textContent = playing ? "Tạm dừng" : "Chạy";
+    $("sim-play").dataset.playing = String(playing);
+    $("sim-play").disabled = !total;
+    $("sim-next").disabled = !total || index === total - 1;
+    $("sim-restart").disabled = !total;
+    $("sim-progress").disabled = !total;
+    $("sim-progress").max = Math.max(0, total - 1);
+    $("sim-progress").value = Math.max(0, index);
+    $("sim-step").textContent = `${index + 1} / ${total}`;
+  },
+});
+function drawSimulationFrame(frame, state) {
+  simulationLayer.clearLayers();
+  if (map.hasLayer(routeLayer)) map.removeLayer(routeLayer);
+  const drawNode = (id, color, radius) => {
+    const node = graph.nodes.get(id);
+    L.circleMarker([node.lat, node.lng], {
+      radius,
+      color: "white",
+      weight: 1.5,
+      fillColor: color,
+      fillOpacity: 0.95,
+    })
+      .bindTooltip(tooltipText(`Nút ${id}`))
+      .addTo(simulationLayer);
+  };
+  for (const id of frame.closed) drawNode(id, "#8058a5", 4);
+  for (const item of frame.open) drawNode(item.nodeId, "#268ad0", 5);
+  drawNode(frame.nodeId, "#db9b00", 8);
+  if (frame.path.length > 1 && !frame.finished)
+    L.polyline(
+      frame.path.map((id) => {
+        const n = graph.nodes.get(id);
+        return [n.lat, n.lng];
+      }),
+      { color: "#db9b00", weight: 4, dashArray: "6 5", interactive: false },
+    ).addTo(simulationLayer);
+  if (frame.finished && !frame.noRoute) routeLayer.addTo(map);
+  $("sim-caption").textContent = frame.finished
+    ? frame.noRoute
+      ? "Đã xét hết các nút có thể tới, không tìm thấy đường đi."
+      : "Đã đến nút đích và truy vết tuyến ngắn nhất."
+    : `Đang xét nút ${frame.nodeId}: ${frame.open.length} nút chờ xét, ${frame.closed.length} nút đã xét.`;
+  $("sim-values").textContent =
+    `g = ${frame.g.toFixed(1)} m · h = ${frame.h.toFixed(1)} m · f = ${frame.f.toFixed(1)} m`;
+  $("sim-frontier").replaceChildren();
+  for (const item of frame.open) {
+    const tr = document.createElement("tr");
+    for (const value of [
+      item.nodeId,
+      item.g.toFixed(1),
+      item.h.toFixed(1),
+      item.f.toFixed(1),
+    ]) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.append(td);
+    }
+    $("sim-frontier").append(tr);
+  }
+}
+function syncNetworkVisibility() {
+  if (!map || !networkLayer) return;
+  if (networkVisible || mapMode === "closures") networkLayer.addTo(map);
+  else map.removeLayer(networkLayer);
+}
+function setMapMode(mode) {
+  if (mode) playback.pause();
+  mapMode = mode;
+  $("pick-start").setAttribute("aria-pressed", String(mode === "start"));
+  $("pick-start").textContent =
+    mode === "start" ? "Hủy chọn điểm đầu" : "Chọn điểm đầu trên bản đồ";
+  $("edit-closures").setAttribute("aria-pressed", String(mode === "closures"));
+  $("edit-closures").textContent =
+    mode === "closures" ? "Xong chọn đường" : "Chọn đoạn đường";
+  $("map").classList.toggle("picking", Boolean(mode));
+  $("map-mode-hint").hidden = !mode;
+  $("map-mode-text").textContent =
+    mode === "start"
+      ? "Bấm một vị trí trong khuôn viên để chọn điểm đầu."
+      : "Bấm vào đoạn đường để đóng hoặc mở lại.";
+  syncNetworkVisibility();
+  if (networkLayer) refreshRoadLayers();
+  if (mode && window.matchMedia("(max-width: 760px)").matches)
+    $("map").scrollIntoView({
+      block: "center",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+}
+function syncPickedMarker() {
+  if (!pickedMarker || !map) return;
+  if ($("start").value === "map") pickedMarker.addTo(map);
+  else pickedMarker.remove();
+}
+function selectMapStart(point) {
+  const near = nearestNode(baseGraph, point);
+  if (!near.node || near.distance > 150) {
+    status(
+      "Điểm chọn cách mạng đường hơn 150 m. Hãy chọn gần đường trong khuôn viên.",
+      true,
+    );
+    return;
+  }
+  mapStart = {
+    name: "Điểm chọn trên bản đồ",
+    nodeId: near.node.id,
+    accessDistance: Math.round(near.distance),
+    lat: point.lat,
+    lng: point.lng,
+  };
+  if (!$("start").querySelector('option[value="map"]'))
+    $("start").add(new Option(mapStart.name, "map"));
+  $("start").value = "map";
+  pickedMarker?.remove();
+  pickedMarker = L.marker(point, {
+    icon: L.divIcon({
+      className: "",
+      html: '<div class="pin start">P</div>',
+      iconSize: [25, 25],
+      iconAnchor: [12, 12],
+    }),
+  })
+    .addTo(map)
+    .bindPopup(
+      `Điểm đầu đã chọn · cách nút đường ${fmt(near.distance)} (đường thẳng, chưa xác minh lối tiếp cận).`,
+    );
+  map.closePopup();
+  setMapMode("");
+  reset();
+  status(
+    `Đã chọn điểm đầu trên bản đồ, cách nút đường ${fmt(near.distance)}. Bấm Tìm đường để xem tuyến.`,
+  );
+}
+function edgeKey(edge) {
+  return [edge.from, edge.to].sort().join(":");
+}
+function refreshRoadLayers() {
+  networkLayer.clearLayers();
+  closureLayer.clearLayers();
+  const groups = new Map();
+  for (const edge of data.edges) {
+    const key = edgeKey(edge);
+    if (groups.has(key)) continue;
+    groups.set(key, edge);
+    const a = baseGraph.nodes.get(edge.from),
+      b = baseGraph.nodes.get(edge.to),
+      points = [
+        [a.lat, a.lng],
+        [b.lat, b.lng],
+      ];
+    const closed = !edge.walkable || blockedEdges.has(edge.id);
+    const line = L.polyline(points, {
+      color: closed
+        ? "#c44343"
+        : mapMode === "closures"
+          ? "#2879a4"
+          : "#c64c83",
+      weight: mapMode === "closures" ? 8 : 3,
+      opacity: 0.8,
+    });
+    line.bindTooltip(
+      tooltipText(
+        `${edge.name} · ${fmt(edge.distance)}${closed ? " · đang đóng" : ""}`,
+      ),
+    );
+    line.on("click", () => {
+      if (mapMode === "closures") toggleClosure(edge);
+    });
+    line.addTo(networkLayer);
+    if (closed)
+      L.polyline(points, {
+        color: "#c44343",
+        weight: 6,
+        dashArray: "5 5",
+        interactive: false,
+      }).addTo(closureLayer);
+  }
+  const closedGroups = [...groups.values()].filter(
+    (edge) => !edge.walkable || blockedEdges.has(edge.id),
+  );
+  $("closure-count").textContent = closedGroups.length;
+  $("reset-closures").disabled = !blockedEdges.size;
+  $("closures-list").replaceChildren();
+  for (const edge of closedGroups) {
+    const li = document.createElement("li"),
+      name = document.createElement("button"),
+      open = document.createElement("button");
+    name.className = "closure-name";
+    name.textContent = `${edge.name} · ${fmt(edge.distance)}`;
+    name.onclick = () => {
+      const a = baseGraph.nodes.get(edge.from),
+        b = baseGraph.nodes.get(edge.to);
+      map.fitBounds(
+        [
+          [a.lat, a.lng],
+          [b.lat, b.lng],
+        ],
+        { maxZoom: 19, padding: [70, 70] },
+      );
+    };
+    open.className = "text-button";
+    open.textContent = "Mở lại";
+    open.disabled = !edge.walkable;
+    if (!edge.walkable) open.textContent = "Quản trị đóng";
+    open.setAttribute(
+      "aria-label",
+      `Mở lại ${edge.name} ${fmt(edge.distance)}`,
+    );
+    open.onclick = () => toggleClosure(edge);
+    li.append(name, open);
+    $("closures-list").append(li);
+  }
+}
+function toggleClosure(edge) {
+  if (!edge.walkable) {
+    status("Đoạn đường này đã được đóng trong dữ liệu quản trị.", true);
+    return;
+  }
+  const key = edgeKey(edge),
+    closing = !blockedEdges.has(edge.id);
+  for (const item of data.edges.filter((item) => edgeKey(item) === key))
+    closing ? blockedEdges.add(item.id) : blockedEdges.delete(item.id);
+  updateClosures(closing ? "Đã đóng đoạn đường." : "Đã mở lại đoạn đường.");
+}
+function updateClosures(message) {
+  const hadResult = Boolean(currentResult);
+  graph = prepareGraph(data, blockedEdges);
+  reset();
+  refreshRoadLayers();
+  if (hadResult) {
+    const mode = mapMode;
+    renderRoute();
+    setMapMode(mode);
+    if (currentResult?.astar.path.length)
+      status(message + " Tuyến đã được tính lại theo trạng thái đường mới.");
+  } else status(message + " Bấm Tìm đường để tính tuyến.");
+}
+async function init() {
+  try {
+    const service = await createDataService();
+    data = (await service.load()).data;
+    if (!data)
+      throw Error(
+        "Chưa có dữ liệu trên Supabase. Quản trị viên cần nhập bản đồ tại /admin.html",
+      );
+    baseGraph = prepareGraph(data);
+    graph = baseGraph;
+    options();
+    map = L.map("map", { zoomControl: false, attributionControl: true });
+    L.control.zoom({ position: "topright" }).addTo(map);
+    L.control.scale({ imperial: false, position: "bottomright" }).addTo(map);
+    const tiles = L.tileLayer(
+      "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      {
+        maxZoom: 19,
+        attribution:
+          '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      },
+    );
+    const satellite = L.tileLayer(
+      "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      {
+        maxZoom: 19,
+        attribution:
+          'Ảnh © <a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9">Esri World Imagery</a>, Maxar, Earthstar Geographics, GIS User Community; dữ liệu © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      },
+    );
+    const backgrounds = { street: tiles, satellite };
+    let activeBackground = "street";
+    for (const [name, layer] of Object.entries(backgrounds)) {
+      let warned = false;
+      layer.on("tileerror", () => {
+        if (!warned && activeBackground === name) {
+          warned = true;
+          status(
+            name === "satellite"
+              ? "Không tải được một số ảnh vệ tinh. Kiểm tra Internet hoặc chuyển sang Đường phố. Tìm đường vẫn hoạt động."
+              : "Bản đồ nền cần kết nối Internet. Dữ liệu khuôn viên và tìm đường vẫn hoạt động.",
+          );
+        }
+      });
+    }
+    tiles.addTo(map);
+    const contextShapes = [];
+    const boundary = L.polygon(data.boundary, {
+      color: "#377c9c",
+      weight: 2,
+      fillColor: "#d5e6db",
+      fillOpacity: 0.22,
+      dashArray: "7 5",
+    }).addTo(map);
+    contextShapes.push({
+      layer: boundary,
+      normal: { fillOpacity: 0.22, color: "#377c9c" },
+      imagery: { fillOpacity: 0, color: "#8de4f0" },
+    });
+    for (const f of data.features) {
+      const color =
+        f.kind === "water"
+          ? "#85c6de"
+          : f.kind === "sport"
+            ? "#add3ac"
+            : "#c8d5de";
+      const shape = L.polygon(f.points, {
+        color: f.kind === "water" ? "#7ab0c6" : "#92a7b5",
+        weight: 1,
+        fillColor: color,
+        fillOpacity: 0.65,
+        interactive: false,
+      }).addTo(map);
+      contextShapes.push({
+        layer: shape,
+        normal: { fillOpacity: 0.65, color: shape.options.color },
+        imagery: { fillOpacity: 0, color: "#ffffff", opacity: 0.6 },
+      });
+    }
+    for (const r of data.roads) {
+      const road = L.polyline(r.points, {
+        color: "#ffffff",
+        weight: 5,
+        opacity: 0.85,
+        interactive: false,
+      }).addTo(map);
+      contextShapes.push({
+        layer: road,
+        normal: { opacity: 0.85, weight: 5 },
+        imagery: { opacity: 0.45, weight: 2 },
+      });
+    }
+    function switchBackground(name) {
+      if (name === activeBackground) return;
+      backgrounds[activeBackground].remove();
+      activeBackground = name;
+      backgrounds[name].addTo(map);
+      $("map")
+        .closest(".map-panel")
+        .classList.toggle("satellite", name === "satellite");
+      for (const shape of contextShapes)
+        shape.layer.setStyle(
+          name === "satellite"
+            ? shape.imagery
+            : { ...shape.normal, opacity: shape.normal.opacity ?? 1 },
+        );
+      for (const key of Object.keys(backgrounds))
+        $("basemap-" + key).setAttribute("aria-pressed", String(key === name));
+    }
+    for (const key of Object.keys(backgrounds)) {
+      $("basemap-" + key).disabled = false;
+      $("basemap-" + key).onclick = () => switchBackground(key);
+    }
+    networkLayer = L.layerGroup();
+    closureLayer = L.layerGroup().addTo(map);
+    simulationLayer = L.layerGroup().addTo(map);
+    refreshRoadLayers();
+    routeLayer = L.layerGroup().addTo(map);
+    map.on("click", (e) => {
+      if (mapMode === "start") selectMapStart(e.latlng);
+    });
+    for (const p of data.places) {
+      const marker = L.circleMarker([p.lat, p.lng], {
+        radius: 5,
+        color: "white",
+        weight: 2,
+        fillColor: "#073b55",
+        fillOpacity: 1,
+      }).addTo(map);
+      marker.bindTooltip(tooltipText(p.mapLabel || title(p)), {
+        permanent: true,
+        direction: "top",
+        offset: [0, -7],
+        className: "map-label",
+      });
+      const popup = document.createElement("div");
+      const strong = document.createElement("strong");
+      strong.textContent = p.name;
+      const description = document.createElement("div");
+      description.textContent =
+        p.arrivalLabel ||
+        p.category + " · điểm đường gần nhất cách ~" + p.accessDistance + " m";
+      const actions = document.createElement("div");
+      actions.className = "popup-actions";
+      for (const [which, label] of [
+        ["start", "Đi từ đây"],
+        ["goal", "Đến đây"],
+      ]) {
+        const button = document.createElement("button");
+        button.textContent = label;
+        button.onclick = () => {
+          choose(p.id, which);
+          map.closePopup();
+        };
+        actions.append(button);
+      }
+      popup.append(strong, description, actions);
+      marker.bindPopup(popup);
+      markers.set(p.id, marker);
+    }
+    map.fitBounds(data.boundary, { padding: [35, 70] });
+    $("data-count").textContent =
+      data.places.length + " địa điểm · " + data.nodes.length + " nút";
+    list();
+    status("Chọn hai địa điểm hoặc bấm vào điểm trên bản đồ.");
+    $("find").disabled = false;
+    $("gps").disabled = false;
+    $("pick-start").disabled = false;
+    $("edit-closures").disabled = false;
+  } catch (error) {
+    status(
+      "Không khởi tạo được bản đồ: " + error.message + ". Hãy tải lại trang.",
+      true,
+    );
+  }
+}
+$("pick-start").onclick = () => {
+  if (!map) return;
+  setMapMode(mapMode === "start" ? "" : "start");
+  if (mapMode)
+    status(
+      "Bấm vào vị trí gần đường trên bản đồ để chọn điểm đầu. Nhấn Esc để hủy.",
+    );
+};
+$("edit-closures").onclick = () => {
+  if (!map) return;
+  setMapMode(mapMode === "closures" ? "" : "closures");
+  if (mapMode)
+    status(
+      "Bấm vào một đoạn đường màu xanh để đóng; bấm đoạn đỏ để mở lại. Nhấn Esc để thoát.",
+    );
+};
+$("reset-closures").onclick = () => {
+  blockedEdges.clear();
+  updateClosures("Đã mở lại tất cả các đoạn đường.");
+};
+$("cancel-map-mode").onclick = () => setMapMode("");
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") setMapMode("");
+});
+$("sim-play").onclick = () =>
+  $("sim-play").dataset.playing === "true" ? playback.pause() : playback.play();
+$("sim-next").onclick = () => playback.next();
+$("sim-restart").onclick = () => playback.restart();
+$("sim-progress").oninput = () =>
+  playback.seek(Number($("sim-progress").value));
+$("sim-close").onclick = () => {
+  playback.pause();
+  simulationLayer.clearLayers();
+  routeLayer.addTo(map);
+  $("simulation").hidden = true;
+};
+$("show-simulation").onclick = () => {
+  $("simulation").hidden = false;
+};
+$("find").disabled = true;
+$("gps").disabled = true;
+$("route-form").onsubmit = (e) => {
+  e.preventDefault();
+  try {
+    renderRoute();
+  } catch (err) {
+    status(err.message, true);
+  }
+};
+for (const id of ["start", "goal"])
+  $(id).onchange = () => {
+    setMapMode("");
+    syncPickedMarker();
+    reset();
+    status("Đã đổi địa điểm. Bấm Tìm đường để cập nhật tuyến.");
+  };
+$("search").oninput = () => {
+  if (!data) return;
+  reset();
+  list();
+  status("Chọn điểm đến trong kết quả tìm kiếm rồi bấm Tìm đường.");
+};
+$("filters").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b || !data) return;
+  filter = b.dataset.filter;
+  for (const item of $("filters").querySelectorAll("button"))
+    item.classList.toggle("active", item === b);
+  list();
+};
+$("swap").onclick = () => {
+  if (!data) return;
+  if (["gps", "map"].includes($("start").value)) {
+    status(
+      "Vị trí GPS và điểm chọn trên bản đồ chỉ dùng làm điểm bắt đầu. Hãy chọn địa điểm trong danh sách để đổi chiều.",
+      true,
+    );
+    return;
+  }
+  const a = $("start").value,
+    b = $("goal").value;
+  $("search").value = "";
+  list();
+  $("start").value = b;
+  $("goal").value = a;
+  syncPickedMarker();
+  reset();
+};
+$("clear").onclick = () => {
+  reset();
+  status("Đã xóa tuyến. Bạn có thể chọn địa điểm khác.");
+};
+$("fit").onclick = () => map?.fitBounds(data.boundary, { padding: [35, 70] });
+$("network").onclick = () => {
+  if (!map) return;
+  networkVisible = !networkVisible;
+  syncNetworkVisibility();
+  $("network").setAttribute("aria-pressed", String(networkVisible));
+};
+function discardGpsStart() {
+  currentGps = null;
+  const opt = $("start").querySelector('option[value="gps"]');
+  if (opt) {
+    const used = $("start").value === "gps";
+    opt.remove();
+    if (used) reset();
+  }
+}
+$("gps").onclick = async () => {
+  setMapMode("");
+  $("gps").disabled = true;
+  $("gps").textContent = "◎ Đang lấy vị trí…";
+  $("location-help").hidden = true;
+  status("Đang lấy vị trí. Nếu trình duyệt hỏi, hãy cho phép truy cập Vị trí.");
+  try {
+    const position = await getDevicePosition({
+      geolocation: navigator.geolocation,
+      secureContext: window.isSecureContext,
+      onRetry: () =>
+        status("Đang thử cách định vị dự phòng. Vui lòng chờ tối đa 25 giây…"),
+    });
+    const point = {
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+      },
+      accuracy = position.coords.accuracy;
+    if (
+      !Number.isFinite(point.lat) ||
+      !Number.isFinite(point.lng) ||
+      Math.abs(point.lat) > 90 ||
+      Math.abs(point.lng) > 180 ||
+      !Number.isFinite(accuracy) ||
+      accuracy < 0
+    )
+      throw { code: 2 };
+    gpsMarker?.remove();
+    gpsMarker = L.circleMarker([point.lat, point.lng], {
+      radius: 8,
+      fillColor: "#1678df",
+      fillOpacity: 1,
+      color: "white",
+      weight: 3,
+    })
+      .addTo(map)
+      .bindPopup(
+        "Vị trí thiết bị · sai số khoảng " + Math.round(accuracy) + " m",
+      );
+    map.setView([point.lat, point.lng], accuracy > 150 ? 14 : 18);
+    const near = nearestNode(baseGraph, point);
+    if (accuracy > 150) {
+      discardGpsStart();
+      status(
+        "Đã nhận vị trí gần đúng nhưng sai số khoảng " +
+          fmt(accuracy) +
+          ", chưa đủ chính xác để chọn đường trong trường. Hãy chọn điểm đầu thủ công hoặc thử lại trên thiết bị có định vị chính xác hơn.",
+        true,
+      );
+      $("location-help").hidden = false;
+      return;
+    }
+    if (!near.node || near.distance > 150) {
+      discardGpsStart();
+      status(
+        "Đã lấy được vị trí, sai số khoảng " +
+          Math.round(accuracy) +
+          " m. Vị trí nằm ngoài mạng đường khuôn viên (cách " +
+          fmt(near.distance) +
+          "). Hãy chọn điểm bắt đầu trong trường để tìm đường.",
+        true,
+      );
+      return;
+    }
+    currentGps = { ...near, point };
+    if (!$("start").querySelector('option[value="gps"]'))
+      $("start").add(new Option("Vị trí của tôi", "gps"));
+    $("start").value = "gps";
+    syncPickedMarker();
+    reset();
+    status(
+      "Đã lấy vị trí, sai số khoảng " +
+        Math.round(accuracy) +
+        " m. Điểm đường gần nhất cách " +
+        fmt(near.distance) +
+        ".",
+    );
+  } catch (error) {
+    discardGpsStart();
+    status(locationErrorMessage(error), true);
+    $("location-help").hidden = false;
+    $("location-help").open = true;
+  } finally {
+    $("gps").disabled = false;
+    $("gps").textContent = "◎ Vị trí của tôi";
+  }
+};
+$("download").onclick = () => {
+  if (!currentResult) return;
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(currentResult, null, 2)], {
+      type: "application/json",
+    }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "vmu-ket-qua-astar.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+$("about").onclick = () => $("info-dialog").showModal();
+$("close-info").onclick = () => $("info-dialog").close();
+init();

@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="description"
+      content="Bản đồ và tìm đường đi bộ tại Đại học Hàng hải Việt Nam bằng thuật toán A*."
+    />
+    <title>VMU Map · Bản đồ khuôn viên</title>
+    <link rel="icon" href="assets/vmu-logo.png" />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="css/style.css" />
+    <script defer src="vendor/leaflet/leaflet.js"></script>
+    <script type="module" src="js/app.js"></script>
+  </head>
+  <body>
+    <header class="header">
+      <a class="brand" href="./"
+        ><img class="brand-icon" src="assets/vmu-logo.png" alt="Logo VMU" />
+        <span>VMU <b>Map</b><small>ĐẠI HỌC HÀNG HẢI VIỆT NAM</small></span></a
+      >
+      <div class="header-right">
+        <a class="admin-link" href="admin.html">Quản trị</a>
+        <span class="campus-tag">Khuôn viên Lạch Tray</span
+        ><button id="about" class="icon-button" aria-label="Thông tin dữ liệu">
+          ⓘ
+        </button>
+      </div>
+    </header>
+    <main>
+      <aside class="sidebar">
+        <div class="intro">
+          <span class="eyebrow">BẢN ĐỒ KHUÔN VIÊN</span>
+          <h1>Tìm đường trong trường</h1>
+          <p>Tìm địa điểm và đường đi bộ trong trường.</p>
+        </div>
+        <form id="route-form">
+          <label for="start">Điểm bắt đầu</label>
+          <div class="select-wrap start-wrap">
+            <span class="point start-point"></span
+            ><select id="start" required aria-label="Điểm bắt đầu">
+              <option value="">Đang tải địa điểm…</option>
+            </select>
+          </div>
+          <div class="between">
+            <button type="button" id="gps">◎ Vị trí của tôi</button
+            ><button
+              type="button"
+              id="swap"
+              aria-label="Đổi điểm đầu và điểm đến"
+            >
+              ⇅ Đổi chiều
+            </button>
+          </div>
+          <label for="search">Điểm đến</label
+          ><input
+            id="search"
+            type="search"
+            placeholder="Tìm tên tòa nhà, thư viện…"
+            autocomplete="off"
+            aria-label="Tìm địa điểm"
+          />
+          <div class="select-wrap">
+            <span class="point goal-point"></span
+            ><select id="goal" required aria-label="Điểm đến"></select>
+          </div>
+          <button class="primary" id="find" type="submit">
+            Tìm đường đi bộ <span>⌁</span>
+          </button>
+        </form>
+        <button
+          id="pick-start"
+          class="secondary full-width"
+          aria-pressed="false"
+          disabled
+        >
+          Chọn điểm đầu trên bản đồ
+        </button>
+        <details id="closures-panel" class="tool-panel">
+          <summary>Đường tạm đóng <span id="closure-count">0</span></summary>
+          <p>
+            Bấm chọn đoạn đường trên bản đồ để đóng hoặc mở lại. Thay đổi chỉ áp
+            dụng trong phiên này.
+          </p>
+          <button
+            id="edit-closures"
+            class="secondary"
+            aria-pressed="false"
+            disabled
+          >
+            Chọn đoạn đường
+          </button>
+          <button id="reset-closures" class="text-button" disabled>
+            Mở lại tất cả
+          </button>
+          <ul id="closures-list" class="closures-list"></ul>
+        </details>
+        <div id="status" class="status" role="status" aria-live="polite">
+          Đang tải dữ liệu bản đồ…
+        </div>
+        <details id="location-help">
+          <summary>Cách khắc phục lỗi vị trí</summary>
+          <ol>
+            <li>
+              Mở
+              <a href="http://127.0.0.1:5173/" target="_blank" rel="noopener"
+                >http://127.0.0.1:5173/</a
+              >
+              bằng Chrome hoặc Edge trên máy đang chạy ứng dụng.
+            </li>
+            <li>
+              Trong quyền của trang, đặt <strong>Vị trí → Cho phép</strong>.
+            </li>
+            <li>
+              Trên Windows:
+              <strong>Cài đặt → Quyền riêng tư & bảo mật → Vị trí</strong>; kiểm
+              tra dịch vụ vị trí và quyền của ứng dụng.
+            </li>
+            <li>
+              Tải lại trang, bấm <strong>Vị trí của tôi</strong> và chấp nhận
+              yêu cầu cấp quyền.
+            </li>
+          </ol>
+          <p>
+            Máy tính có thể chỉ trả về vị trí gần đúng. Nếu không lấy được vị
+            trí hoặc bạn ở ngoài khuôn viên, hãy chọn điểm bắt đầu thủ công.
+          </p>
+        </details>
+        <section id="result" hidden class="result">
+          <div class="section-title">
+            <h2>Tuyến đường của bạn</h2>
+            <button id="clear" aria-label="Xóa tuyến">✕</button>
+          </div>
+          <div class="route-stats">
+            <div>
+              <strong id="distance">—</strong
+              ><span>khoảng cách trên đường</span>
+            </div>
+            <div>
+              <strong id="duration">—</strong><span>đi bộ · 4,8 km/h</span>
+            </div>
+          </div>
+          <div id="route-names" class="route-names"></div>
+          <div class="arrival-note" id="arrival-note"></div>
+          <button id="show-simulation" class="text-button">
+            Xem mô phỏng A*
+          </button>
+          <details>
+            <summary>Các đoạn đường</summary>
+            <ol id="steps"></ol>
+          </details>
+          <details id="research">
+            <summary>So sánh A* và Dijkstra</summary>
+            <div id="metrics"></div>
+            <button id="download" class="text-button">
+              Tải kết quả thực nghiệm
+            </button>
+            <div class="trace-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nút</th>
+                    <th>g</th>
+                    <th>h</th>
+                    <th>f</th>
+                  </tr>
+                </thead>
+                <tbody id="trace"></tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+        <section id="simulation" hidden class="tool-panel simulation">
+          <div class="section-title">
+            <h2>Mô phỏng A*</h2>
+            <button id="sim-close" aria-label="Ẩn mô phỏng">✕</button>
+          </div>
+          <p id="sim-caption" role="status" aria-live="polite">
+            Chọn Chạy hoặc Từng bước để xem A* tìm tuyến.
+          </p>
+          <div class="sim-controls">
+            <button id="sim-play" class="secondary">Chạy</button
+            ><button id="sim-next" class="secondary">Từng bước</button
+            ><button id="sim-restart" class="secondary">Về đầu</button>
+          </div>
+          <label for="sim-speed">Tốc độ mô phỏng</label>
+          <select id="sim-speed">
+            <option value="900">Chậm</option>
+            <option value="450" selected>Vừa</option>
+            <option value="150">Nhanh</option>
+          </select>
+          <label for="sim-progress"
+            >Bước <span id="sim-step">0 / 0</span></label
+          >
+          <input
+            id="sim-progress"
+            type="range"
+            min="0"
+            max="0"
+            value="0"
+            disabled
+          />
+          <div class="sim-legend">
+            <span><i class="sim-current"></i>Đang xét</span
+            ><span><i class="sim-open"></i>Chờ xét</span
+            ><span><i class="sim-closed"></i>Đã xét</span>
+          </div>
+          <p id="sim-values"></p>
+          <details>
+            <summary>Các nút chờ xét theo f</summary>
+            <div class="trace-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nút</th>
+                    <th>g</th>
+                    <th>h</th>
+                    <th>f</th>
+                  </tr>
+                </thead>
+                <tbody id="sim-frontier"></tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+        <section class="places-section">
+          <div class="section-title">
+            <h2>Địa điểm trong trường</h2>
+            <span id="place-count"></span>
+          </div>
+          <div class="filters" id="filters">
+            <button class="active" data-filter="all">Tất cả</button
+            ><button data-filter="Tòa nhà">Tòa nhà</button
+            ><button data-filter="Thư viện">Thư viện</button
+            ><button data-filter="Thể thao">Thể thao</button>
+          </div>
+          <div id="places" class="places"></div>
+        </section>
+        <footer>
+          Dữ liệu cộng đồng
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noopener"
+            >OpenStreetMap</a
+          >
+          · ODbL<br />Lối vào tòa nhà cần đối chiếu tại thực địa.
+        </footer>
+      </aside>
+      <section class="map-panel" aria-label="Bản đồ khuôn viên">
+        <div id="map"></div>
+        <div id="map-mode-hint" class="map-mode-hint" hidden>
+          <span id="map-mode-text"></span
+          ><button id="cancel-map-mode" aria-label="Hủy chọn trên bản đồ">
+            ✕
+          </button>
+        </div>
+        <div class="map-heading">
+          <span class="map-badge">⚓</span>
+          <div>
+            <strong>Đại học Hàng hải Việt Nam</strong
+            ><span>484 Lạch Tray, Hải Phòng</span>
+          </div>
+        </div>
+        <div class="basemap-switch" role="group" aria-label="Lớp bản đồ nền">
+          <button id="basemap-street" aria-pressed="true" disabled>
+            Đường phố
+          </button>
+          <button id="basemap-satellite" aria-pressed="false" disabled>
+            Vệ tinh
+          </button>
+        </div>
+        <div class="map-toolbar">
+          <button id="fit" aria-label="Xem toàn bộ khuôn viên">⌖</button
+          ><button
+            id="network"
+            aria-pressed="false"
+            aria-label="Hiển thị đồ thị đường đi"
+          >
+            ⌘
+          </button>
+        </div>
+        <div class="map-legend">
+          <span><i class="legend-route"></i> Tuyến đi bộ</span
+          ><span><i class="legend-campus"></i> Khuôn viên</span
+          ><span id="data-count"></span>
+        </div>
+      </section>
+    </main>
+    <dialog id="info-dialog">
+      <div class="section-title">
+        <h2>Về bản đồ này</h2>
+        <button id="close-info" aria-label="Đóng">✕</button>
+      </div>
+      <p>
+        Ứng dụng độc lập phục vụ tìm đường và học thuật, không phải website
+        chính thức của trường.
+      </p>
+      <p>
+        Bản đồ, tọa độ địa điểm và mạng đường lấy từ OpenStreetMap, tải ngày
+        05/10/2026. A* chạy trực tiếp trên dữ liệu đường, dùng khoảng cách
+        Haversine. Dijkstra được dùng để đối chiếu.
+      </p>
+      <p>
+        Tuyến dẫn đến nút đường gần địa điểm. Khoảng cách từ nút đường đến tòa
+        nhà là đường thẳng tham khảo, không phải lối vào đã xác minh. Một số lối
+        đi hoặc cổng có thể thiếu trên OSM.
+      </p>
+      <p>
+        GPS chỉ được yêu cầu khi bấm “Vị trí của tôi”; không lưu lịch sử vị trí.
+      </p>
+      <p>
+        Lớp vệ tinh sử dụng Esri World Imagery và cần kết nối Internet. Ảnh nền
+        dùng để đối chiếu cảnh quan; tuyến đi bộ vẫn tính trên mạng đường OSM.
+      </p>
+      <a
+        href="https://www.openstreetmap.org/way/240388337"
+        target="_blank"
+        rel="noopener"
+        >Xem dữ liệu khuôn viên trên OpenStreetMap</a
+      >
+    </dialog>
+  </body>
+</html>
