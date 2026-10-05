@@ -1,4 +1,4 @@
-import { mkdir, cp, writeFile, rm } from "node:fs/promises";
+import { mkdir, cp, writeFile, rm, readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -8,8 +8,9 @@ try {
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
-const supabaseUrl = process.env.SUPABASE_URL || "";
-const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY || "";
+const defaults = JSON.parse(await readFile("public/config.json", "utf8"));
+const supabaseUrl = process.env.SUPABASE_URL ?? defaults.supabaseUrl;
+const supabaseKey = process.env.SUPABASE_PUBLISHABLE_KEY ?? defaults.supabaseKey;
 if (!supabaseUrl || !supabaseKey)
   throw Error("Cần cấu hình cả SUPABASE_URL và SUPABASE_PUBLISHABLE_KEY.");
 if (supabaseKey && !supabaseKey.startsWith("sb_publishable_"))
