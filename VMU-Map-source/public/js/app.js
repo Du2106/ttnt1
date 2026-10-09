@@ -2,6 +2,7 @@ import { prepareGraph, findRoute, nearestNode } from "./routing.js";
 import { getDevicePosition, locationErrorMessage } from "./location.js";
 import { createPlayback } from "./simulation.js";
 import { createDataService } from "./data-service.js";
+import { buildDirections, directionLabels, bearing } from "./directions.js";
 const $ = (id) => document.getElementById(id);
 const tooltipText = (text) => {
   const el = document.createElement("span");
@@ -23,6 +24,8 @@ let data,
   filter = "all",
   markers = new Map();
 let baseGraph,
+  routeLine = [],
+  stepLayer,
   mapStart = null,
   pickedMarker,
   simulationLayer,
@@ -52,6 +55,8 @@ function reset() {
   if (map && routeLayer && !map.hasLayer(routeLayer)) routeLayer.addTo(map);
   $("simulation").hidden = true;
   routeLayer?.clearLayers();
+  stepLayer?.clearLayers();
+  routeLine = [];
   currentResult = null;
   $("result").hidden = true;
 }
@@ -153,7 +158,7 @@ function renderRoute() {
     captureSteps: true,
   });
   playback.load(result.steps);
-  $("simulation").hidden = false;
+  $("simulation").hidden = true;
   $("sim-caption").textContent =
     "Chọn Chạy hoặc Từng bước để xem A* tìm tuyến.";
   $("sim-values").textContent =
@@ -169,6 +174,7 @@ function renderRoute() {
     source: data.source,
   };
   if (!result.path.length) {
+    $("simulation").hidden = false;
     status(
       blockedEdges.size
         ? "Không tìm thấy đường đi với các đoạn đang đóng. Hãy mở lại đoạn đường hoặc chọn điểm khác. Có thể xem mô phỏng quá trình tìm kiếm bên dưới."
@@ -181,15 +187,16 @@ function renderRoute() {
     const n = graph.nodes.get(id);
     return [n.lat, n.lng];
   });
+  routeLine = line;
   if (line.length > 1) {
     L.polyline(line, {
       color: "#fff",
-      weight: 10,
+      weight: 11,
       opacity: 0.95,
       interactive: false,
     }).addTo(routeLayer);
     L.polyline(line, {
-      color: "#007f81",
+      color: "#1a73e8",
       weight: 6,
       opacity: 1,
       interactive: false,
@@ -216,20 +223,91 @@ function renderRoute() {
     result.totalDistance === 0
       ? "0 phút"
       : Math.max(1, Math.ceil(result.totalDistance / 80)) + " phút";
+  const minutes = Math.ceil(result.totalDistance / 80);
+  $("arrival-time").textContent =
+    "Dự kiến đến " +
+    new Date(Date.now() + minutes * 60000).toLocaleTimeString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }) +
+    " · đi bộ 4,8 km/h";
   $("route-names").textContent = a.name + " → " + b.name;
   $("arrival-note").textContent = b.arrivalLabel
     ? `Điểm đến: ${b.arrivalLabel}. Đầu tuyến cách điểm chọn ~${a.accessDistance} m (đường thẳng). Tuyến kết thúc trên đường phía trước tòa, chưa bao gồm đoạn đi vào cửa tòa nhà.`
     : `Tuyến đến nút đường gần địa điểm. Đầu tuyến cách điểm chọn ~${a.accessDistance} m; cuối tuyến cách địa điểm ~${b.accessDistance} m (đường thẳng). Đoạn tiếp cận này chưa xác minh và không tính vào khoảng cách tuyến.`;
   $("steps").replaceChildren();
-  let segments = [];
-  for (const e of result.edges) {
-    const last = segments.at(-1);
-    if (last?.name === e.name) last.distance += e.distance;
-    else segments.push({ name: e.name, distance: e.distance });
-  }
+  const segments = buildDirections(graph, result);
   for (const s of segments) {
+    if (s.distance >= 25 && s.points.length > 1) {
+      const index = Math.floor((s.points.length - 1) / 2);
+      const from = s.points[index],
+        to = s.points[index + 1];
+      const rotation = bearing(
+        { lat: from[0], lng: from[1] },
+        { lat: to[0], lng: to[1] },
+      );
+      L.marker([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2], {
+        interactive: false,
+        icon: L.divIcon({
+          className: "route-arrow",
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+          html: `<span style="transform:rotate(${rotation}deg)">↑</span>`,
+        }),
+      }).addTo(routeLayer);
+    }
     const li = document.createElement("li");
-    li.textContent = s.name + " · " + fmt(s.distance);
+    const button = document.createElement("button");
+    button.className = "direction-step";
+    button.setAttribute("aria-pressed", "false");
+    const icon = document.createElement("span");
+    icon.className = "direction-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = {
+      start: "↑",
+      straight: "↑",
+      left: "↰",
+      right: "↱",
+      uturn: "↶",
+      arrival: "⚑",
+    }[s.turn];
+    const text = document.createElement("span");
+    const heading = document.createElement("strong");
+    heading.textContent = directionLabels[s.turn];
+    const road = document.createElement("small");
+    road.textContent = s.turn === "arrival" ? b.arrivalLabel || b.name : s.name;
+    text.append(heading, road);
+    const distance = document.createElement("span");
+    distance.className = "step-distance";
+    distance.textContent = s.turn === "arrival" ? "" : fmt(s.distance);
+    button.append(icon, text, distance);
+    button.onclick = () => {
+      playback.pause();
+      simulationLayer.clearLayers();
+      routeLayer.addTo(map);
+      stepLayer.clearLayers();
+      for (const item of $("steps").querySelectorAll("button"))
+        item.setAttribute("aria-pressed", "false");
+      button.setAttribute("aria-pressed", "true");
+      if (s.points.length > 1) {
+        L.polyline(s.points, {
+          color: "#174ea6",
+          weight: 8,
+          interactive: false,
+        }).addTo(stepLayer);
+        map.fitBounds(s.points, { padding: [65, 65], maxZoom: 19 });
+      } else map.setView(s.points[0], 19);
+      L.circleMarker(s.points[0], {
+        radius: 7,
+        color: "white",
+        weight: 3,
+        fillColor: "#174ea6",
+        fillOpacity: 1,
+      }).addTo(stepLayer);
+      if (window.matchMedia("(max-width: 760px)").matches)
+        $("map").scrollIntoView({ block: "center", behavior: "smooth" });
+    };
+    li.append(button);
     $("steps").append(li);
   }
   if (!segments.length) {
@@ -255,6 +333,7 @@ function renderRoute() {
     $("trace").append(tr);
   }
   $("result").hidden = false;
+  $("result").scrollIntoView({ block: "nearest", behavior: "smooth" });
   status(
     result.totalDistance === 0
       ? "Hai điểm dùng chung nút đường; xem lưu ý tiếp cận bên dưới."
@@ -277,6 +356,7 @@ const playback = createPlayback({
   },
 });
 function drawSimulationFrame(frame, state) {
+  stepLayer.clearLayers();
   simulationLayer.clearLayers();
   if (map.hasLayer(routeLayer)) map.removeLayer(routeLayer);
   const drawNode = (id, color, radius) => {
@@ -622,6 +702,20 @@ async function init() {
     simulationLayer = L.layerGroup().addTo(map);
     refreshRoadLayers();
     routeLayer = L.layerGroup().addTo(map);
+    stepLayer = L.layerGroup().addTo(map);
+    $("fit-route").onclick = () => {
+      playback.pause();
+      simulationLayer.clearLayers();
+      routeLayer.addTo(map);
+      stepLayer.clearLayers();
+      for (const item of $("steps").querySelectorAll("button"))
+        item.setAttribute("aria-pressed", "false");
+      if (routeLine.length > 1)
+        map.fitBounds(routeLine, { padding: [75, 85], maxZoom: 18 });
+      else if (routeLine.length) map.setView(routeLine[0], 18);
+      if (window.matchMedia("(max-width: 760px)").matches)
+        $("map").scrollIntoView({ block: "center", behavior: "smooth" });
+    };
     map.on("click", (e) => {
       if (mapMode === "start") selectMapStart(e.latlng);
     });

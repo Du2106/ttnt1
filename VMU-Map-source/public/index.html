@@ -129,27 +129,32 @@
         </details>
         <section id="result" hidden class="result">
           <div class="section-title">
-            <h2>Tuyến đường của bạn</h2>
+            <h2>Chỉ đường đi bộ</h2>
             <button id="clear" aria-label="Xóa tuyến">✕</button>
           </div>
           <div class="route-stats">
             <div>
-              <strong id="distance">—</strong
-              ><span>khoảng cách trên đường</span>
+              <strong id="duration">—</strong><span>thời gian ước tính</span>
             </div>
-            <div>
-              <strong id="duration">—</strong><span>đi bộ · 4,8 km/h</span>
-            </div>
+            <div><strong id="distance">—</strong><span>khoảng cách</span></div>
           </div>
+          <p id="arrival-time" class="arrival-time"></p>
           <div id="route-names" class="route-names"></div>
+          <button id="fit-route" class="secondary full-width">
+            Xem toàn bộ tuyến
+          </button>
+          <details open class="directions-panel">
+            <summary>Hướng dẫn từng chặng</summary>
+            <ol id="steps"></ol>
+          </details>
           <div class="arrival-note" id="arrival-note"></div>
+          <p class="directions-note">
+            Hướng rẽ dựa trên hình dạng đường đã lưu. Bấm một chặng để xem trên
+            bản đồ.
+          </p>
           <button id="show-simulation" class="text-button">
             Xem mô phỏng A*
           </button>
-          <details>
-            <summary>Các đoạn đường</summary>
-            <ol id="steps"></ol>
-          </details>
           <details id="research">
             <summary>So sánh A* và Dijkstra</summary>
             <div id="metrics"></div>
