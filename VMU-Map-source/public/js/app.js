@@ -687,7 +687,7 @@ async function init() {
         },
         imagery: { fillOpacity: 0, color: "#ffffff", opacity: 0.6 },
       });
-      if (location) buildingLayers.set(location.id, { shape, diagramColor });
+      if (location) buildingLayers.set(location.id, { shape });
     }
     for (const r of data.roads) {
       const road = L.polyline(r.points, {
@@ -789,46 +789,38 @@ async function init() {
           className: "map-label",
         },
       );
-      const popup = document.createElement("div");
-      const strong = document.createElement("strong");
-      strong.textContent = p.name;
-      const description = document.createElement("div");
-      description.textContent =
-        p.arrivalLabel ||
-        p.category + " · điểm đường gần nhất cách ~" + p.accessDistance + " m";
-      const actions = document.createElement("div");
-      actions.className = "popup-actions";
-      for (const [which, label] of [
-        ["start", "Đi từ đây"],
-        ["goal", "Đến đây"],
-      ]) {
-        const button = document.createElement("button");
-        button.textContent = label;
-        button.onclick = () => {
-          choose(p.id, which);
-          map.closePopup();
-          if (which === "goal") renderRoute();
-        };
-        actions.append(button);
-      }
-      popup.append(strong, description, actions);
-      marker.bindPopup(popup);
+      const createPopup = () => {
+        const popup = document.createElement("div");
+        const strong = document.createElement("strong");
+        strong.textContent = p.name;
+        const description = document.createElement("div");
+        description.textContent =
+          p.arrivalLabel ||
+          p.category +
+            " · điểm đường gần nhất cách ~" +
+            p.accessDistance +
+            " m";
+        const actions = document.createElement("div");
+        actions.className = "popup-actions";
+        for (const [which, label] of [
+          ["start", "Đi từ đây"],
+          ["goal", "Đến đây"],
+        ]) {
+          const button = document.createElement("button");
+          button.textContent = label;
+          button.onclick = () => {
+            choose(p.id, which);
+            map.closePopup();
+            if (which === "goal") renderRoute();
+          };
+          actions.append(button);
+        }
+        popup.append(strong, description, actions);
+        return popup;
+      };
+      marker.bindPopup(createPopup());
       const building = buildingLayers.get(p.id);
-      if (building) {
-        const buildingPopup = document.createElement("div");
-        buildingPopup.append(popup.cloneNode(true));
-        const buttons = buildingPopup.querySelectorAll("button");
-        buttons[0].onclick = () => {
-          choose(p.id, "start");
-          map.closePopup();
-        };
-        buttons[1].onclick = () => {
-          choose(p.id, "goal");
-          map.closePopup();
-          renderRoute();
-        };
-        building.shape.bindPopup(buildingPopup);
-      }
+      if (building) building.shape.bindPopup(createPopup());
       markers.set(p.id, marker);
     }
     refreshBuildings();

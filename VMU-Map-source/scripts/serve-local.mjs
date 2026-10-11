@@ -1,7 +1,8 @@
 import http from "node:http";
 import { readFile } from "node:fs/promises";
-import { resolve, extname, sep } from "node:path";
-const root = resolve("dist");
+import { resolve, extname, sep, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 http
   .createServer(async (req, res) => {
     try {

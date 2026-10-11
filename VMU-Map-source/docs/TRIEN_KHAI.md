@@ -3,7 +3,7 @@
 ## Các thư mục đưa lên GitHub
 
 ```text
-public/             index.html, admin.html, huong-dan.html và config.json mẫu
+public/             index.html, admin.html và config.json
   js/               Logic tìm đường, kết nối Supabase, quản trị và định vị
   css/              Giao diện bản đồ và quản trị
   assets/           Logo VMU
@@ -13,7 +13,6 @@ database/           schema.sql: cấu trúc bảng và chính sách RLS
 docs/               Hướng dẫn triển khai
 package.json        Lệnh chạy và các thư viện
 package-lock.json   Phiên bản thư viện cố định
-server.mjs          Máy chủ dùng khi chạy local
 start-local.cmd     Chạy trên Windows
 vercel.json         Cấu hình build, output và HTTP headers
 .env.example        Mẫu cấu hình không chứa khóa thực
@@ -67,3 +66,21 @@ Trong Vercel, Import Git Repository và cấu hình:
 Trước khi Deploy, thêm hai Environment Variables `SUPABASE_URL` và `SUPABASE_PUBLISHABLE_KEY` với giá trị từ `.env.local`; áp dụng cho Production và Preview. Nếu thay đổi biến, triển khai lại để tạo `config.json` mới.
 
 Sau triển khai, kiểm tra trang bản đồ, tìm đường và `/admin.html`. Dữ liệu đã lưu ở Supabase dùng chung giữa local và Vercel; không cần tải JSON lên Vercel.
+
+
+## Sửa bản triển khai chỉ hiện Not found
+
+Cập nhật gói mã nguồn mới: máy chủ local nằm trong scripts/serve-local.mjs,
+không còn server.mjs ở gốc. Xóa server.mjs cũ khỏi repository nếu đang còn.
+vercel.json đặt framework = null để chọn website tĩnh và ánh xạ / tới index.html.
+
+Trong Vercel → Project → Settings → Build and Deployment: Framework Preset Other,
+Root Directory là thư mục chứa package.json và vercel.json; Install npm ci,
+Build npm run build, Output dist. Trong Environment Variables, thêm SUPABASE_URL
+và SUPABASE_PUBLISHABLE_KEY cho Production và Preview. Sau đó triển khai commit
+mới. Chỉ Redeploy commit cũ không cập nhật mã nguồn vừa sửa.
+
+Sau triển khai, / và /index.html phải trả giao diện bản đồ; /admin.html phải mở
+quản trị; /config.json phải có URL và publishable key, không phải chuỗi trống.
+Không đưa secret key vào cấu hình. Nếu hiện thông báo chưa có bản đồ trên
+Supabase, đăng nhập quản trị và nhập JSON từ bản sao lưu riêng.

@@ -1,4 +1,3 @@
-// Small artificial graph for algorithm and API tests; no campus records.
 export const data = {
   nodes: [
     { id: "a", lat: 0, lng: 0 },
