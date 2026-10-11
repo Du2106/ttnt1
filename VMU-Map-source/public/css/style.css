@@ -494,6 +494,62 @@ footer {
 .legend-route {
   background: #1a73e8;
 }
+.map-panel.diagram #map {
+  background: #edf1e8;
+}
+.map-panel.diagram .leaflet-container {
+  background: #edf1e8;
+}
+.map-panel.diagram .map-label {
+  background: #ffffffed;
+  border: 1px solid #ffffff;
+  color: #273d49;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  box-shadow: 0 2px 5px #26384815;
+  white-space: normal;
+  text-align: center;
+  max-width: 155px;
+  width: max-content;
+}
+.map-panel.diagram .leaflet-interactive {
+  cursor: pointer;
+}
+.diagram-key {
+  display: none !important;
+}
+.map-panel.diagram .diagram-key {
+  display: flex !important;
+}
+.legend-building {
+  background: #f1caac;
+}
+.legend-library {
+  background: #bca4df;
+}
+.legend-sport {
+  background: #abd6bf;
+}
+.map-legend .diagram-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.map-panel.diagram .map-label::before {
+  display: none;
+}
+@media (max-width: 760px) {
+  .map-panel.diagram .map-label {
+    font-size: 10px;
+    padding: 3px 5px;
+    max-width: 100px;
+  }
+  .map-panel.diagram .map-legend {
+    gap: 7px;
+    font-size: 9px;
+  }
+}
 .legend-campus {
   background: #346f91;
 }

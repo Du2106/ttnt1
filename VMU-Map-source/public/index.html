@@ -33,7 +33,10 @@
         <div class="intro">
           <span class="eyebrow">BẢN ĐỒ KHUÔN VIÊN</span>
           <h1>Tìm đường trong trường</h1>
-          <p>Tìm địa điểm và đường đi bộ trong trường.</p>
+          <p>
+            Chạm vào một tòa nhà trên sơ đồ hoặc tìm trong danh sách để xem
+            đường đi.
+          </p>
         </div>
         <form id="route-form">
           <label for="start">Điểm bắt đầu</label>
@@ -269,7 +272,10 @@
           </div>
         </div>
         <div class="basemap-switch" role="group" aria-label="Lớp bản đồ nền">
-          <button id="basemap-street" aria-pressed="true" disabled>
+          <button id="basemap-diagram" aria-pressed="true" disabled>
+            Sơ đồ
+          </button>
+          <button id="basemap-street" aria-pressed="false" disabled>
             Đường phố
           </button>
           <button id="basemap-satellite" aria-pressed="false" disabled>
@@ -289,6 +295,11 @@
         <div class="map-legend">
           <span><i class="legend-route"></i> Tuyến đi bộ</span
           ><span><i class="legend-campus"></i> Khuôn viên</span
+          ><span class="diagram-key"
+            ><i class="legend-building"></i> Tòa nhà</span
+          ><span class="diagram-key"
+            ><i class="legend-library"></i> Thư viện</span
+          ><span class="diagram-key"><i class="legend-sport"></i> Thể thao</span
           ><span id="data-count"></span>
         </div>
       </section>

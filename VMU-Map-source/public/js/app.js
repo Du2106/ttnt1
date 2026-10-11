@@ -33,6 +33,8 @@ let baseGraph,
   mapMode = "",
   networkVisible = false,
   blockedEdges = new Set();
+const buildingLayers = new Map();
+let refreshBuildings = () => {};
 const fmt = (m) =>
   m >= 1000
     ? (m / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + " km"
@@ -59,6 +61,7 @@ function reset() {
   routeLine = [];
   currentResult = null;
   $("result").hidden = true;
+  refreshBuildings();
 }
 function endpoint(which) {
   if (which === "start" && $("start").value === "map") return mapStart;
@@ -333,6 +336,7 @@ function renderRoute() {
     $("trace").append(tr);
   }
   $("result").hidden = false;
+  refreshBuildings();
   $("result").scrollIntoView({ block: "nearest", behavior: "smooth" });
   status(
     result.totalDistance === 0
@@ -614,8 +618,8 @@ async function init() {
           'Ảnh © <a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9">Esri World Imagery</a>, Maxar, Earthstar Geographics, GIS User Community; dữ liệu © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       },
     );
-    const backgrounds = { street: tiles, satellite };
-    let activeBackground = "street";
+    const backgrounds = { diagram: L.layerGroup(), street: tiles, satellite };
+    let activeBackground = "diagram";
     for (const [name, layer] of Object.entries(backgrounds)) {
       let warned = false;
       layer.on("tileerror", () => {
@@ -629,7 +633,8 @@ async function init() {
         }
       });
     }
-    tiles.addTo(map);
+    backgrounds.diagram.addTo(map);
+    $("map").closest(".map-panel").classList.add("diagram");
     const contextShapes = [];
     const boundary = L.polygon(data.boundary, {
       color: "#377c9c",
@@ -644,6 +649,15 @@ async function init() {
       imagery: { fillOpacity: 0, color: "#8de4f0" },
     });
     for (const f of data.features) {
+      const location = data.places.find((p) => String(p.id) === String(f.id));
+      const diagramColor =
+        location?.category === "Thư viện"
+          ? "#bca4df"
+          : location?.category === "Thể thao" || f.kind === "sport"
+            ? "#abd6bf"
+            : f.kind === "water"
+              ? "#9dd7e6"
+              : "#f1caac";
       const color =
         f.kind === "water"
           ? "#85c6de"
@@ -651,28 +665,41 @@ async function init() {
             ? "#add3ac"
             : "#c8d5de";
       const shape = L.polygon(f.points, {
-        color: f.kind === "water" ? "#7ab0c6" : "#92a7b5",
-        weight: 1,
-        fillColor: color,
-        fillOpacity: 0.65,
-        interactive: false,
+        fillColor: diagramColor,
+        fillOpacity: 1,
+        color: "#ffffff",
+        weight: 2,
+        interactive: Boolean(location),
       }).addTo(map);
       contextShapes.push({
         layer: shape,
-        normal: { fillOpacity: 0.65, color: shape.options.color },
+        normal: {
+          fillOpacity: 0.65,
+          fillColor: color,
+          color: "#92a7b5",
+          weight: 1,
+        },
+        diagram: {
+          fillOpacity: 1,
+          fillColor: diagramColor,
+          color: "#ffffff",
+          weight: 2,
+        },
         imagery: { fillOpacity: 0, color: "#ffffff", opacity: 0.6 },
       });
+      if (location) buildingLayers.set(location.id, { shape, diagramColor });
     }
     for (const r of data.roads) {
       const road = L.polyline(r.points, {
         color: "#ffffff",
-        weight: 5,
+        weight: 8,
         opacity: 0.85,
         interactive: false,
       }).addTo(map);
       contextShapes.push({
         layer: road,
         normal: { opacity: 0.85, weight: 5 },
+        diagram: { opacity: 1, weight: 8 },
         imagery: { opacity: 0.45, weight: 2 },
       });
     }
@@ -684,15 +711,40 @@ async function init() {
       $("map")
         .closest(".map-panel")
         .classList.toggle("satellite", name === "satellite");
+      $("map")
+        .closest(".map-panel")
+        .classList.toggle("diagram", name === "diagram");
       for (const shape of contextShapes)
         shape.layer.setStyle(
-          name === "satellite"
-            ? shape.imagery
-            : { ...shape.normal, opacity: shape.normal.opacity ?? 1 },
+          name === "diagram"
+            ? { ...(shape.diagram || shape.normal), opacity: 1 }
+            : name === "satellite"
+              ? shape.imagery
+              : { ...shape.normal, opacity: shape.normal.opacity ?? 1 },
         );
       for (const key of Object.keys(backgrounds))
         $("basemap-" + key).setAttribute("aria-pressed", String(key === name));
+      refreshBuildings();
     }
+    refreshBuildings = () => {
+      for (const [id, item] of buildingLayers) {
+        const isStart = id === $("start").value;
+        const isGoal = id === $("goal").value;
+        const selected = isStart || isGoal;
+        item.shape.setStyle({
+          color: selected
+            ? isGoal
+              ? "#d93025"
+              : "#1a73e8"
+            : activeBackground === "diagram"
+              ? "#fff"
+              : activeBackground === "satellite"
+                ? "#fff"
+                : "#92a7b5",
+          weight: selected ? 3 : activeBackground === "diagram" ? 2 : 1,
+        });
+      }
+    };
     for (const key of Object.keys(backgrounds)) {
       $("basemap-" + key).disabled = false;
       $("basemap-" + key).onclick = () => switchBackground(key);
@@ -727,12 +779,16 @@ async function init() {
         fillColor: "#073b55",
         fillOpacity: 1,
       }).addTo(map);
-      marker.bindTooltip(tooltipText(p.mapLabel || title(p)), {
-        permanent: true,
-        direction: "top",
-        offset: [0, -7],
-        className: "map-label",
-      });
+      marker.bindTooltip(
+        tooltipText((p.mapLabel || title(p)).split(" · ")[0]),
+        {
+          permanent: true,
+          interactive: true,
+          direction: "center",
+          offset: [0, 0],
+          className: "map-label",
+        },
+      );
       const popup = document.createElement("div");
       const strong = document.createElement("strong");
       strong.textContent = p.name;
@@ -751,14 +807,63 @@ async function init() {
         button.onclick = () => {
           choose(p.id, which);
           map.closePopup();
+          if (which === "goal") renderRoute();
         };
         actions.append(button);
       }
       popup.append(strong, description, actions);
       marker.bindPopup(popup);
+      const building = buildingLayers.get(p.id);
+      if (building) {
+        const buildingPopup = document.createElement("div");
+        buildingPopup.append(popup.cloneNode(true));
+        const buttons = buildingPopup.querySelectorAll("button");
+        buttons[0].onclick = () => {
+          choose(p.id, "start");
+          map.closePopup();
+        };
+        buttons[1].onclick = () => {
+          choose(p.id, "goal");
+          map.closePopup();
+          renderRoute();
+        };
+        building.shape.bindPopup(buildingPopup);
+      }
       markers.set(p.id, marker);
     }
+    refreshBuildings();
     map.fitBounds(data.boundary, { padding: [35, 70] });
+    for (const p of data.places) {
+      const marker = markers.get(p.id);
+      const label = marker.getTooltip()?.getElement();
+      if (label) {
+        label.setAttribute("role", "button");
+        label.setAttribute("tabindex", "0");
+        label.setAttribute("aria-label", "Xem " + title(p));
+        label.onclick = (event) => {
+          event.stopPropagation();
+          marker.openPopup();
+        };
+        label.onkeydown = (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            marker.openPopup();
+          }
+        };
+      }
+      const building = buildingLayers.get(p.id);
+      const element = building?.shape.getElement();
+      if (!element) continue;
+      element.setAttribute("role", "button");
+      element.setAttribute("tabindex", "0");
+      element.setAttribute("aria-label", "Chọn " + title(p));
+      element.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          building.shape.openPopup();
+        }
+      });
+    }
     $("data-count").textContent =
       data.places.length + " địa điểm · " + data.nodes.length + " nút";
     list();
