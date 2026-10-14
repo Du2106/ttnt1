@@ -19,6 +19,7 @@ export function haversine(a, b) {
 export function prepareGraph(data, blockedEdges = new Set()) {
   const nodes = new Map(data.nodes.map((n) => [n.id, n])),
     adj = new Map(data.nodes.map((n) => [n.id, []]));
+  let heuristicScale = 1;
   for (const e of data.edges) {
     if (
       !nodes.has(e.from) ||
@@ -30,11 +31,13 @@ export function prepareGraph(data, blockedEdges = new Set()) {
     if (e.distance + 0.01 < haversine(nodes.get(e.from), nodes.get(e.to)))
       throw Error("Trọng số nhỏ hơn khoảng cách đường thẳng");
     if (!e.walkable || blockedEdges.has(e.id)) continue;
+    const direct = haversine(nodes.get(e.from), nodes.get(e.to));
+    if (direct > 0) heuristicScale = Math.min(heuristicScale, e.distance / direct);
     adj.get(e.from).push({ to: e.to, cost: e.distance, edge: e });
     if (e.bidirectional)
       adj.get(e.to).push({ to: e.from, cost: e.distance, edge: e });
   }
-  return { nodes, adj };
+  return { nodes, adj, heuristicScale };
 }
 export function findRoute(
   graph,
@@ -55,8 +58,8 @@ export function findRoute(
   const h = (id) =>
     algorithm === "dijkstra"
       ? 0
-      : haversine(graph.nodes.get(id), graph.nodes.get(goal));
-  function recordStep(current, finished = false) {
+      : (graph.heuristicScale ?? 1) * haversine(graph.nodes.get(id), graph.nodes.get(goal));
+  function recordStep(current, candidates, relaxations, finished = false) {
     if (!options.captureSteps) return;
     const path = [current];
     while (previous.has(path[0])) path.unshift(previous.get(path[0]).from);
@@ -76,9 +79,15 @@ export function findRoute(
       closed: [...closed],
       path,
       finished,
+      candidates,
+      relaxations,
     });
   }
   while (open.size) {
+    const candidates = options.captureSteps
+      ? [...open].map((nodeId) => ({ nodeId, g: g.get(nodeId), h: h(nodeId), f: g.get(nodeId) + h(nodeId) })).sort((a, b) => a.f - b.f)
+      : [];
+    const relaxations = [];
     let current = null,
       best = Infinity;
     for (const id of open) {
@@ -92,7 +101,7 @@ export function findRoute(
     closed.add(current);
     trace.push({ nodeId: current, g: g.get(current), h: h(current), f: best });
     if (current === goal) {
-      recordStep(current, true);
+      recordStep(current, candidates, relaxations, true);
       const path = [goal],
         edges = [];
       while (path[0] !== start) {
@@ -113,13 +122,14 @@ export function findRoute(
     for (const next of graph.adj.get(current)) {
       const cost = g.get(current) + next.cost;
       if (cost < (g.get(next.to) ?? Infinity)) {
+        if (options.captureSteps) relaxations.push({ nodeId: next.to, previousG: g.get(next.to) ?? null, g: cost, edgeId: next.edge.id });
         g.set(next.to, cost);
         previous.set(next.to, { from: current, edge: next.edge });
         open.add(next.to);
         closed.delete(next.to);
       }
     }
-    recordStep(current);
+    recordStep(current, candidates, relaxations);
   }
   if (steps.length) {
     steps.at(-1).finished = true;

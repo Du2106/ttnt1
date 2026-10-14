@@ -3,6 +3,8 @@ import { getDevicePosition, locationErrorMessage } from "./location.js";
 import { createPlayback } from "./simulation.js";
 import { createDataService } from "./data-service.js";
 import { buildDirections, directionLabels, bearing } from "./directions.js";
+import { explainFrame, explainRoute } from "./route-explanation.js";
+import { createLiveSync, subscribeToCampus } from "./live-sync.js";
 const $ = (id) => document.getElementById(id);
 const tooltipText = (text) => {
   const el = document.createElement("span");
@@ -34,6 +36,7 @@ let baseGraph,
   networkVisible = false,
   blockedEdges = new Set();
 const buildingLayers = new Map();
+let service, liveSync, lastFrame = null;
 let refreshBuildings = () => {};
 const fmt = (m) =>
   m >= 1000
@@ -54,6 +57,9 @@ const title = (p) =>
 function reset() {
   playback.clear();
   simulationLayer?.clearLayers();
+  lastFrame = null;
+  $("astar-map-card").hidden = true;
+  map?.invalidateSize({ pan: false });
   if (map && routeLayer && !map.hasLayer(routeLayer)) routeLayer.addTo(map);
   $("simulation").hidden = true;
   routeLayer?.clearLayers();
@@ -148,7 +154,7 @@ function choose(id, which) {
   reset();
   status("Đã chọn " + title(place(id)) + ". Bấm Tìm đường để xem tuyến.");
 }
-function renderRoute() {
+function renderRoute({ fit = true, reveal = true } = {}) {
   reset();
   const a = endpoint("start"),
     b = endpoint("goal");
@@ -218,9 +224,9 @@ function renderRoute() {
       }),
       zIndexOffset: 900,
     }).addTo(routeLayer);
-  if (line.length > 1)
+  if (fit && line.length > 1)
     map.fitBounds(L.latLngBounds(line), { padding: [75, 85], maxZoom: 18 });
-  else map.setView(line[0], 18);
+  else if (fit) map.setView(line[0], 18);
   $("distance").textContent = fmt(result.totalDistance);
   $("duration").textContent =
     result.totalDistance === 0
@@ -287,6 +293,9 @@ function renderRoute() {
     button.onclick = () => {
       playback.pause();
       simulationLayer.clearLayers();
+      $("astar-map-card").hidden = true;
+      map.invalidateSize({ pan: false });
+      lastFrame = null;
       routeLayer.addTo(map);
       stepLayer.clearLayers();
       for (const item of $("steps").querySelectorAll("button"))
@@ -320,6 +329,11 @@ function renderRoute() {
   }
   $("metrics").textContent =
     `A*: ${result.expandedNodes} nút mở rộng · ${result.executionTimeMs.toFixed(2)} ms. Dijkstra: ${comparison.expandedNodes} nút · ${comparison.executionTimeMs.toFixed(2)} ms. Chênh lệch khoảng cách: ${Math.abs(comparison.totalDistance - result.totalDistance).toFixed(6)} m.`;
+  $("route-explanation").replaceChildren(...explainRoute(result, comparison, blockedEdges.size).map((reason) => {
+    const item = document.createElement("li");
+    item.textContent = reason;
+    return item;
+  }));
   $("trace").replaceChildren();
   for (const t of result.trace) {
     const tr = document.createElement("tr");
@@ -337,7 +351,7 @@ function renderRoute() {
   }
   $("result").hidden = false;
   refreshBuildings();
-  $("result").scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (reveal) $("result").scrollIntoView({ block: "nearest", behavior: "smooth" });
   status(
     result.totalDistance === 0
       ? "Hai điểm dùng chung nút đường; xem lưu ý tiếp cận bên dưới."
@@ -350,6 +364,8 @@ const playback = createPlayback({
   onState: ({ index, total, playing }) => {
     $("sim-play").textContent = playing ? "Tạm dừng" : "Chạy";
     $("sim-play").dataset.playing = String(playing);
+    $("map-sim-play").textContent = playing ? "Tạm dừng" : "Chạy";
+    $("map-sim-next").disabled = !total || index === total - 1;
     $("sim-play").disabled = !total;
     $("sim-next").disabled = !total || index === total - 1;
     $("sim-restart").disabled = !total;
@@ -360,11 +376,26 @@ const playback = createPlayback({
   },
 });
 function drawSimulationFrame(frame, state) {
+  lastFrame = frame;
   stepLayer.clearLayers();
   simulationLayer.clearLayers();
   if (map.hasLayer(routeLayer)) map.removeLayer(routeLayer);
+  const scores = new Map(currentResult.astar.trace.slice(0, state.index + 1).map((item) => [item.nodeId, item]));
+  for (const item of frame.open) scores.set(item.nodeId, item);
+  scores.set(frame.nodeId, frame);
+  const labels = new Set([frame.nodeId, ...frame.open.slice(0, 4).map((item) => item.nodeId)]);
   const drawNode = (id, color, radius) => {
     const node = graph.nodes.get(id);
+    const values = scores.get(id);
+    const label = document.createElement("span");
+    const name = document.createElement("strong");
+    name.textContent = `Nút ${id}`;
+    label.append(name);
+    if (values) {
+      const costs = document.createElement("span");
+      costs.textContent = `g ${values.g.toFixed(1)} · h ${values.h.toFixed(1)} · f ${values.f.toFixed(1)} m`;
+      label.append(costs);
+    }
     L.circleMarker([node.lat, node.lng], {
       radius,
       color: "white",
@@ -372,10 +403,10 @@ function drawSimulationFrame(frame, state) {
       fillColor: color,
       fillOpacity: 0.95,
     })
-      .bindTooltip(tooltipText(`Nút ${id}`))
+      .bindTooltip(label, { permanent: labels.has(id), direction: id === frame.nodeId ? "bottom" : "top", className: "node-cost-label", offset: [0, id === frame.nodeId ? 12 : -7] })
       .addTo(simulationLayer);
   };
-  for (const id of frame.closed) drawNode(id, "#8058a5", 4);
+  for (const id of frame.closed) if (id !== frame.nodeId) drawNode(id, "#8058a5", 4);
   for (const item of frame.open) drawNode(item.nodeId, "#268ad0", 5);
   drawNode(frame.nodeId, "#db9b00", 8);
   if (frame.path.length > 1 && !frame.finished)
@@ -394,6 +425,18 @@ function drawSimulationFrame(frame, state) {
     : `Đang xét nút ${frame.nodeId}: ${frame.open.length} nút chờ xét, ${frame.closed.length} nút đã xét.`;
   $("sim-values").textContent =
     `g = ${frame.g.toFixed(1)} m · h = ${frame.h.toFixed(1)} m · f = ${frame.f.toFixed(1)} m`;
+  $("sim-reason").textContent = explainFrame(frame);
+  $("astar-map-card").hidden = false;
+  $("astar-node").textContent = `Bước ${state.index + 1}/${state.total} · Nút ${frame.nodeId}`;
+  for (const key of ["g", "h", "f"]) $("astar-" + key).textContent = frame[key].toFixed(1) + " m";
+  $("astar-choice").textContent = frame.finished ? (frame.noRoute ? "Không có tuyến tới đích." : "Đã tới đích · h = 0 · f = tổng chiều dài tuyến.") : "Chọn f nhỏ nhất trong hàng chờ trước bước này. Các nút xanh là hàng chờ sau khi cập nhật.";
+  map.invalidateSize({ pan: false });
+  const focused = graph.nodes.get(frame.nodeId);
+  map.panInside([focused.lat, focused.lng], {
+    paddingTopLeft: [100, 165],
+    paddingBottomRight: [120, Math.min(map.getSize().y - 210, $("astar-map-card").offsetHeight + 165)],
+    animate: false,
+  });
   $("sim-frontier").replaceChildren();
   for (const item of frame.open) {
     const tr = document.createElement("tr");
@@ -588,17 +631,44 @@ function updateClosures(message) {
       status(message + " Tuyến đã được tính lại theo trạng thái đường mới.");
   } else status(message + " Bấm Tìm đường để tính tuyến.");
 }
-async function init() {
+async function init(snapshot = null, live = false) {
   try {
-    const service = await createDataService();
-    data = (await service.load()).data;
+    service ??= await createDataService();
+    snapshot ??= await service.load();
+    const previous = live && map ? { start: $("start").value, goal: $("goal").value, center: map.getCenter(), zoom: map.getZoom(), background: document.querySelector('.basemap-switch [aria-pressed="true"]')?.id.replace("basemap-", ""), routed: Boolean(currentResult), simulation: !$("simulation").hidden, playing: $("sim-play").dataset.playing === "true" } : null;
+    if (live) {
+      setMapMode("");
+      reset();
+      map?.remove();
+      map = null;
+      markers.clear();
+      buildingLayers.clear();
+      refreshBuildings = () => {};
+    }
+    data = snapshot.data;
     if (!data)
       throw Error(
         "Chưa có dữ liệu trên Supabase. Quản trị viên cần nhập bản đồ tại /admin.html",
       );
     baseGraph = prepareGraph(data);
-    graph = baseGraph;
+    blockedEdges = new Set([...blockedEdges].filter((id) => data.edges.some((edge) => edge.id === id)));
+    graph = prepareGraph(data, blockedEdges);
     options();
+    if (previous) {
+      for (const [kind, point] of [["map", mapStart], ["gps", currentGps?.point]]) {
+        if (!point) continue;
+        const near = nearestNode(baseGraph, point);
+        if (!near.node || near.distance > 150) {
+          if (kind === "map") mapStart = null;
+          else currentGps = null;
+          continue;
+        }
+        if (kind === "gps") currentGps = { ...near, point };
+        else mapStart = { ...point, nodeId: near.node.id, accessDistance: Math.round(near.distance) };
+        $("start").add(new Option(kind === "gps" ? "Vị trí của tôi" : mapStart.name, kind));
+      }
+      for (const key of ["start", "goal"]) if ([...$(key).options].some((item) => item.value === previous[key])) $(key).value = previous[key];
+    }
     map = L.map("map", { zoomControl: false, attributionControl: true });
     L.control.zoom({ position: "topright" }).addTo(map);
     L.control.scale({ imperial: false, position: "bottomright" }).addTo(map);
@@ -758,6 +828,9 @@ async function init() {
     $("fit-route").onclick = () => {
       playback.pause();
       simulationLayer.clearLayers();
+      $("astar-map-card").hidden = true;
+      map.invalidateSize({ pan: false });
+      lastFrame = null;
       routeLayer.addTo(map);
       stepLayer.clearLayers();
       for (const item of $("steps").querySelectorAll("button"))
@@ -864,13 +937,48 @@ async function init() {
     $("gps").disabled = false;
     $("pick-start").disabled = false;
     $("edit-closures").disabled = false;
+    if (previous) {
+      if (previous.background) switchBackground(previous.background);
+      map.setView(previous.center, previous.zoom);
+      if (gpsMarker && currentGps) gpsMarker.addTo(map);
+      syncPickedMarker();
+      if (previous.routed) {
+        const valid = $("start").value === previous.start && $("goal").value === previous.goal;
+        if (valid) {
+          renderRoute({ fit: false, reveal: false });
+          if (previous.simulation) {
+            $("simulation").hidden = false;
+            playback.restart();
+            if (previous.playing) playback.play();
+          }
+          if (currentResult?.astar.path.length) status("Dữ liệu vừa cập nhật. Tuyến và các bước A* đã được tính lại.");
+        } else status("Dữ liệu vừa cập nhật; điểm đã chọn không còn hợp lệ. Hãy chọn lại hai điểm.", true);
+      }
+    }
+    if (!liveSync) startLiveUpdates(snapshot.revision);
   } catch (error) {
+    if (live) throw error;
     status(
       "Không khởi tạo được bản đồ: " + error.message + ". Hãy tải lại trang.",
       true,
     );
   }
 }
+function startLiveUpdates(revision) {
+  liveSync = createLiveSync({
+    load: (known) => service.loadIfChanged(known),
+    subscribe: (change, state) => subscribeToCampus(service, change, state),
+    revision,
+    onData: (snapshot) => init(snapshot, true),
+    onState: (state) => {
+      $("live-status").dataset.state = state;
+      $("live-status").textContent = state === "live" ? "● Đang nhận cập nhật trực tiếp" : state === "error" ? "● Mất kết nối cập nhật · sẽ thử lại" : "● Đang kết nối lại · kiểm tra dự phòng mỗi 30 giây";
+    },
+  });
+}
+window.addEventListener("online", () => liveSync?.refresh());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) liveSync?.refresh(); });
+window.addEventListener("pagehide", (event) => { if (!event.persisted) liveSync?.stop(); });
 $("pick-start").onclick = () => {
   if (!map) return;
   setMapMode(mapMode === "start" ? "" : "start");
@@ -906,9 +1014,18 @@ $("sim-close").onclick = () => {
   simulationLayer.clearLayers();
   routeLayer.addTo(map);
   $("simulation").hidden = true;
+  $("astar-map-card").hidden = true;
+  map.invalidateSize({ pan: false });
+  lastFrame = null;
 };
+$("astar-card-close").onclick = () => $("sim-close").click();
+$("map-sim-play").onclick = () => $("sim-play").click();
+$("map-sim-next").onclick = () => playback.next();
+$("map-sim-end").onclick = () => playback.seek(currentResult.astar.steps.length - 1);
 $("show-simulation").onclick = () => {
   $("simulation").hidden = false;
+  if (!lastFrame) playback.restart();
+  else $("astar-map-card").hidden = false;
 };
 $("find").disabled = true;
 $("gps").disabled = true;
@@ -922,10 +1039,12 @@ $("route-form").onsubmit = (e) => {
 };
 for (const id of ["start", "goal"])
   $(id).onchange = () => {
+    const hadRoute = Boolean(currentResult);
     setMapMode("");
     syncPickedMarker();
     reset();
-    status("Đã đổi địa điểm. Bấm Tìm đường để cập nhật tuyến.");
+    if (hadRoute) renderRoute();
+    else status("Đã đổi địa điểm. Bấm Tìm đường để cập nhật tuyến.");
   };
 $("search").oninput = () => {
   if (!data) return;

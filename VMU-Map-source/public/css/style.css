@@ -983,6 +983,55 @@ td:first-child {
 .simulation .trace-wrap {
   max-height: 180px;
 }
+.live-status {
+  color: #946200;
+  font-size: 12px;
+  margin: -10px 0 15px;
+  line-height: 1.6;
+}
+.live-status[data-state="live"] { color: #188038; }
+.live-status[data-state="error"] { color: #b3261e; }
+.route-explanation {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.route-explanation ol { padding-left: 18px; }
+.route-explanation li { margin: 8px 0; color: #456270; }
+.sim-reason { border-left: 3px solid #db9b00; padding-left: 10px; }
+.astar-map-card {
+  position: absolute;
+  z-index: 420;
+  left: 24px;
+  bottom: 90px;
+  width: min(410px, calc(100% - 100px));
+  background: #fffffff5;
+  border: 1px solid #dfb948;
+  border-radius: 12px;
+  box-shadow: 0 4px 20px #15334125;
+  padding: 14px;
+}
+.astar-map-card .section-title { margin-bottom: 10px; font-size: 13px; }
+.astar-values { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.astar-values > span { display: flex; flex-direction: column; gap: 5px; padding: 8px; border-radius: 7px; background: #f2f6fa; }
+.astar-values b { font-size: 12px; color: #315368; }
+.astar-values output { font-size: 18px; font-weight: 700; white-space: nowrap; }
+.astar-values small { font-size: 10px; color: #526a77; }
+.astar-map-card p { font-size: 12px; line-height: 1.5; margin: 10px 0 0; }
+.astar-map-card .sim-controls { margin: 10px 0 0; }
+.astar-map-card .secondary { font-size: 12px; padding: 7px 10px; }
+.node-cost-label { background: #fffef6; border: 1px solid #d6bf73; border-radius: 6px; padding: 5px 8px; color: #243748; box-shadow: 0 2px 6px #0002; }
+.node-cost-label strong, .node-cost-label span span { display: block; }
+.node-cost-label span span { font-size: 11px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .map-panel:has(.astar-map-card:not([hidden])) { height: 72dvh; min-height: 490px; }
+  .astar-map-card { left: 10px; bottom: 75px; width: calc(100% - 20px); padding: 10px; }
+  .astar-map-card .section-title { font-size: 12px; margin-bottom: 7px; }
+  .astar-values output { font-size: 16px; }
+  .astar-values small { font-size: 9px; }
+  .astar-map-card p { font-size: 11px; }
+  .astar-map-card #astar-choice { display: none; }
+  .astar-values > span { padding: 6px; }
+}
 @media (max-width: 760px) {
   .map-mode-hint {
     left: 10px;

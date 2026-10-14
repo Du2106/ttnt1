@@ -48,6 +48,31 @@ Người xem được đọc bản đồ. Chỉ tài khoản có trong `admin_us
 
 Nếu mất kết nối hoặc Supabase chưa có dữ liệu, website hiển thị thông báo; không dùng bản đồ dự phòng trong mã nguồn.
 
+## Cập nhật trực tiếp và giải thích A star
+
+Chạy `database/enable-realtime.sql` để đưa `public.map_settings` vào publication
+`supabase_realtime`. Script có thể chạy lại. Giữ nguyên RLS; khách chỉ đọc,
+quản trị viên có trong `admin_users` mới ghi được bản đồ. Không bật Realtime
+cho bảng tài khoản quản trị.
+
+Frontend dùng Supabase JavaScript SDK được cố định phiên bản trong package-lock.
+Build chép SDK vào `dist/vendor/supabase.js`, không cần CDN cho SDK. Kênh
+WebSocket chỉ theo dõi bản ghi `campus`. Khi có sự kiện, ứng dụng đọc lại dữ
+liệu qua API, kiểm tra dữ liệu rồi cập nhật giao diện. Các trang đang xem tuyến
+tự tính lại A* và Dijkstra; giữ lớp nền, khung nhìn và điểm đã chọn nếu còn hợp lệ.
+Quản trị đang sửa bản nháp chỉ nhận cảnh báo có bản mới, không mất bản nháp.
+
+Mỗi 30 giây ứng dụng kiểm tra `updated_at` để bù sự kiện bị lỡ. Khi kết nối
+Realtime khôi phục hoặc người dùng trở lại tab, ứng dụng cũng kiểm tra lại.
+Chỉ tải toàn bộ bản đồ khi revision thay đổi. Trạng thái kết nối được hiển thị
+trên trang; dữ liệu chỉ có thể cập nhật khi thiết bị có kết nối.
+
+Sau khi tìm tuyến, chọn “Xem A* chọn đường và các giá trị g h f”. Trên bản đồ,
+nút vàng và các nút chờ được gắn nhãn g, h, f theo từng bước; các nút đã xét
+có thể xem giá trị khi trỏ vào. Thẻ trên bản đồ cho phép chạy, tạm dừng, từng
+bước và nhảy đến kết quả. Phần “Vì sao chọn tuyến này” nêu tổng trọng số,
+quy tắc chọn f nhỏ nhất và kết quả Dijkstra trên cùng trạng thái đường.
+
 ## GitHub và Vercel
 
 Giải nén `artifacts/VMU-Map-source.zip` và tải **nội dung bên trong** lên repository riêng tư `vmu-map`. `package.json` và `vercel.json` phải nằm ở gốc repository.

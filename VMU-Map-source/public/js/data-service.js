@@ -90,6 +90,8 @@ export async function createDataService({ fetcher = fetch, config } = {}) {
     if (!configured) throw Error("Chưa cấu hình Supabase.");
     const response = await fetcher(url + path, {
       method,
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
       headers: {
         apikey: key,
         ...(token ? { Authorization: "Bearer " + token } : {}),
@@ -113,6 +115,13 @@ export async function createDataService({ fetcher = fetch, config } = {}) {
   }
   return {
     configured,
+    connection: { url, key },
+    async loadIfChanged(revision) {
+      const rows = await request("/rest/v1/map_settings?id=eq.campus&select=updated_at");
+      const next = rows[0]?.updated_at ?? null;
+      if (next === revision) return null;
+      return this.load();
+    },
     async load() {
       const rows = await request(
         "/rest/v1/map_settings?id=eq.campus&select=data,updated_at",

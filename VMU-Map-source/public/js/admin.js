@@ -1,5 +1,6 @@
 import { createDataService, validateDataset } from "./data-service.js";
 import { prepareGraph, nearestNode, haversine } from "./routing.js";
+import { createLiveSync, subscribeToCampus } from "./live-sync.js";
 const $ = (id) => document.getElementById(id);
 let service,
   data,
@@ -11,6 +12,7 @@ let service,
   pin,
   endpointPin,
   dirty = false;
+let liveSync;
 const notice = (text, error = false) => {
   $("notice").textContent = text;
   $("notice").classList.toggle("error", error);
@@ -141,8 +143,8 @@ function render() {
       .bindTooltip(label(e.name));
   }
 }
-async function load() {
-  const result = await service.load();
+async function load(snapshot) {
+  const result = snapshot ?? await service.load();
   data = result.data;
   revision = result.revision;
   dirty = false;
@@ -183,6 +185,24 @@ async function init() {
       endpointPin?.setLatLng([near.node.lat, near.node.lng]);
     });
     await load();
+    liveSync = createLiveSync({
+      load: (known) => service.loadIfChanged(known),
+      subscribe: (change, state) => subscribeToCampus(service, change, state),
+      revision,
+      onData: async (snapshot) => {
+        if (snapshot.revision === revision) return true;
+        if (dirty) {
+          notice("Dữ liệu trực tuyến vừa thay đổi. Bản nháp của bạn được giữ lại; tải lại dữ liệu trước khi lưu.", true);
+          return false;
+        }
+        await load(snapshot);
+        notice("Đã nhận bản đồ mới từ hệ thống trực tiếp.");
+        return true;
+      },
+      onState: (state) => {
+        $("sync-state").textContent = state === "live" ? "Cập nhật trực tiếp" : state === "pending" ? "Có bản mới · giữ bản nháp" : state === "error" ? "Mất kết nối · sẽ thử lại" : "Kết nối lại · kiểm tra mỗi 30 giây";
+      },
+    });
     notice(
       service.configured
         ? "Đăng nhập để cập nhật dữ liệu dùng chung."
@@ -297,7 +317,8 @@ $("publish").onclick = async () => {
     dirty = false;
     $("draft-status").textContent =
       "Đã lưu lúc " + new Date(revision).toLocaleString("vi-VN");
-    notice("Đã lưu dữ liệu dùng chung. Tải lại trang bản đồ để nhận cập nhật.");
+    notice("Đã lưu dữ liệu dùng chung. Các trang bản đồ đang mở sẽ tự nhận cập nhật.");
+    void liveSync?.refresh();
   } catch (error) {
     notice(error.message, true);
   } finally {
@@ -353,4 +374,7 @@ window.addEventListener("beforeunload", (e) => {
     e.returnValue = "";
   }
 });
+window.addEventListener("online", () => liveSync?.refresh());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) liveSync?.refresh(); });
+window.addEventListener("pagehide", (event) => { if (!event.persisted) liveSync?.stop(); });
 init();

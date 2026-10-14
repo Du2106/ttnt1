@@ -11,6 +11,19 @@ const response = (body, status = 200) => ({
   status,
   json: async () => body,
 });
+
+test("live sync checks only the revision until the shared map changes", async () => {
+  const calls = [];
+  const service = await createDataService({ config, fetcher: async (url, options) => {
+    calls.push(url);
+    assert.equal(options.cache, "no-store");
+    return response(url.includes("select=updated_at") ? [{ updated_at: "two" }] : [{ data, updated_at: "two" }]);
+  } });
+  assert.equal(await service.loadIfChanged("two"), null);
+  assert.equal(calls.length, 1);
+  assert.equal((await service.loadIfChanged("one")).revision, "two");
+  assert.equal(calls.length, 3);
+});
 test("rejects malformed dataset and secret credentials before requesting the service", async () => {
   assert.throws(() =>
     validateDataset({

@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="css/style.css" />
     <script defer src="vendor/leaflet/leaflet.js"></script>
+    <script defer src="vendor/supabase.js"></script>
     <script type="module" src="js/app.js"></script>
   </head>
   <body>
@@ -102,6 +103,7 @@
         <div id="status" class="status" role="status" aria-live="polite">
           Đang tải dữ liệu bản đồ…
         </div>
+        <div id="live-status" class="live-status" role="status" aria-live="polite">Đang kết nối cập nhật trực tiếp…</div>
         <details id="location-help">
           <summary>Cách khắc phục lỗi vị trí</summary>
           <ol>
@@ -156,8 +158,12 @@
             bản đồ.
           </p>
           <button id="show-simulation" class="text-button">
-            Xem mô phỏng A*
+            Xem A* chọn đường và các giá trị g h f
           </button>
+          <details open class="route-explanation">
+            <summary>Vì sao chọn tuyến này</summary>
+            <ol id="route-explanation"></ol>
+          </details>
           <details id="research">
             <summary>So sánh A* và Dijkstra</summary>
             <div id="metrics"></div>
@@ -215,6 +221,7 @@
             ><span><i class="sim-closed"></i>Đã xét</span>
           </div>
           <p id="sim-values"></p>
+          <p id="sim-reason" class="sim-reason"></p>
           <details>
             <summary>Các nút chờ xét theo f</summary>
             <div class="trace-wrap">
@@ -258,6 +265,12 @@
       </aside>
       <section class="map-panel" aria-label="Bản đồ khuôn viên">
         <div id="map"></div>
+        <section id="astar-map-card" class="astar-map-card" hidden aria-label="Giá trị A star tại nút đang xét">
+          <div class="section-title"><strong id="astar-node">A* đang xét</strong><button id="astar-card-close" aria-label="Ẩn mô phỏng trên bản đồ">✕</button></div>
+          <div class="astar-values"><span><b>g</b><output id="astar-g">—</output><small>Đã đi từ đầu</small></span><span><b>h</b><output id="astar-h">—</output><small>Ước lượng tới đích</small></span><span><b>f = g + h</b><output id="astar-f">—</output><small>Ưu tiên nhỏ nhất</small></span></div>
+          <p id="astar-choice"></p>
+          <div class="sim-controls"><button id="map-sim-play" class="secondary">Chạy</button><button id="map-sim-next" class="secondary">Từng bước</button><button id="map-sim-end" class="text-button">Kết quả</button></div>
+        </section>
         <div id="map-mode-hint" class="map-mode-hint" hidden>
           <span id="map-mode-text"></span
           ><button id="cancel-map-mode" aria-label="Hủy chọn trên bản đồ">
