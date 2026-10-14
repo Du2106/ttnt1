@@ -73,6 +73,22 @@ có thể xem giá trị khi trỏ vào. Thẻ trên bản đồ cho phép chạ
 bước và nhảy đến kết quả. Phần “Vì sao chọn tuyến này” nêu tổng trọng số,
 quy tắc chọn f nhỏ nhất và kết quả Dijkstra trên cùng trạng thái đường.
 
+## BFS và la bàn
+
+Chọn thuật toán BFS để tìm tuyến có số cạnh ít nhất. BFS dùng hàng đợi FIFO,
+đánh dấu khi thêm nút vào hàng và tôn trọng chiều đường, đường đóng. Độ dài
+theo mét vẫn được cộng từ trọng số để hiển thị và so sánh với A*, nhưng không
+quyết định thứ tự duyệt. Mô phỏng BFS hiển thị độ sâu, hàng đợi và khoảng cách;
+g, h, f chỉ được hiển thị khi chạy A*.
+
+Hoạt ảnh giữ lại marker và cạnh đã vẽ, chỉ đổi trạng thái cần thiết. Con trỏ
+di chuyển theo cạnh từ nút cha tới nút đang xét bằng requestAnimationFrame;
+thay đổi tuyến hoặc đóng mô phỏng sẽ hủy hoạt ảnh cũ. Chế độ giảm chuyển động
+của hệ điều hành tắt nội suy và hiệu ứng vẽ cạnh.
+
+La bàn giữ hướng Bắc ở phía trên vì bản đồ Leaflet không xoay. Kim xanh là
+phương vị của đoạn đang xét trong mô phỏng, không phải cảm biến hướng thiết bị.
+
 ## GitHub và Vercel
 
 Giải nén `artifacts/VMU-Map-source.zip` và tải **nội dung bên trong** lên repository riêng tư `vmu-map`. `package.json` và `vercel.json` phải nằm ở gốc repository.

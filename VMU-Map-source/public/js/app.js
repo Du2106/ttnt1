@@ -3,8 +3,9 @@ import { getDevicePosition, locationErrorMessage } from "./location.js";
 import { createPlayback } from "./simulation.js";
 import { createDataService } from "./data-service.js";
 import { buildDirections, directionLabels, bearing } from "./directions.js";
-import { explainFrame, explainRoute } from "./route-explanation.js";
+import { explainFrame, explainRoute, explainBfsRoute } from "./route-explanation.js";
 import { createLiveSync, subscribeToCampus } from "./live-sync.js";
+import { createProgressAnimation } from "./motion.js";
 const $ = (id) => document.getElementById(id);
 const tooltipText = (text) => {
   const el = document.createElement("span");
@@ -37,6 +38,25 @@ let baseGraph,
   blockedEdges = new Set();
 const buildingLayers = new Map();
 let service, liveSync, lastFrame = null;
+const motion = createProgressAnimation();
+const simulationNodes = new Map(), simulationEdges = new Map();
+let simulationPath, simulationCursor, simulationIndex = -1;
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function clearSimulation() {
+  motion.stop();
+  simulationLayer?.clearLayers();
+  simulationNodes.clear();
+  simulationEdges.clear();
+  simulationPath = simulationCursor = null;
+  simulationIndex = -1;
+}
+function updateCompass(from, to) {
+  const heading = from && to && (from.lat !== to.lat || from.lng !== to.lng) ? bearing(from, to) : null;
+  $("compass-course").toggleAttribute("hidden", heading === null);
+  if (heading !== null) $("compass-course").setAttribute("transform", `rotate(${heading} 36 36)`);
+  $("compass-caption").textContent = heading === null ? "Bắc ở trên" : `Đoạn xét ${Math.round(heading)}°`;
+  $("compass").setAttribute("aria-label", `La bàn mini Bắc ở trên${heading === null ? "" : `, hướng đoạn đang xét ${Math.round(heading)} độ`}`);
+}
 let refreshBuildings = () => {};
 const fmt = (m) =>
   m >= 1000
@@ -56,7 +76,8 @@ const title = (p) =>
     .trim();
 function reset() {
   playback.clear();
-  simulationLayer?.clearLayers();
+  clearSimulation();
+  updateCompass();
   lastFrame = null;
   $("astar-map-card").hidden = true;
   map?.invalidateSize({ pan: false });
@@ -163,21 +184,38 @@ function renderRoute({ fit = true, reveal = true } = {}) {
     return;
   }
   setMapMode("");
-  const result = findRoute(graph, a.nodeId, b.nodeId, "astar", {
+  const algorithm = $("algorithm").value;
+  const bfs = algorithm === "bfs";
+  const result = findRoute(graph, a.nodeId, b.nodeId, algorithm, {
     captureSteps: true,
   });
   playback.load(result.steps);
   $("simulation").hidden = true;
   $("sim-caption").textContent =
-    "Chọn Chạy hoặc Từng bước để xem A* tìm tuyến.";
+    `Chọn Chạy hoặc Từng bước để xem ${bfs ? "BFS" : "A*"} tìm tuyến.`;
   $("sim-values").textContent =
-    "g: chi phí đã đi · h: ước lượng còn lại · f = g + h (mét).";
+    bfs ? "BFS duyệt theo số cạnh bằng hàng đợi FIFO; không dùng g, h, f." : "g: chi phí đã đi · h: ước lượng còn lại · f = g + h (mét).";
+  $("simulation-title").textContent = "Mô phỏng " + (bfs ? "BFS" : "A*");
+  $("show-simulation").textContent = bfs ? "Xem BFS duyệt từng lớp trên bản đồ" : "Xem A* chọn đường và các giá trị g h f";
+  $("frontier-title").textContent = bfs ? "Hàng đợi FIFO từ đầu đến cuối" : "Các nút chờ xét theo f";
+  $("astar-map-card").setAttribute("aria-label", bfs ? "BFS đang duyệt theo lớp" : "Giá trị A star tại nút đang xét");
+  for (const [index, key] of ["g", "h", "f"].entries()) {
+    $("metric-" + key).textContent = bfs ? ["Độ sâu", "Hàng đợi", "Khoảng cách"][index] : ["g", "h", "f = g + h"][index];
+    $("hint-" + key).textContent = bfs ? ["Số cạnh từ đầu", "Nút đang chờ", "Không dùng ưu tiên"][index] : ["Đã đi từ đầu", "Ước lượng tới đích", "Ưu tiên nhỏ nhất"][index];
+  }
+  for (const body of ["trace", "sim-frontier"]) {
+    const headings = $(body).closest("table").querySelectorAll("th");
+    (bfs ? ["Nút", "Số cạnh", "Mét", "FIFO"] : ["Nút", "g", "h", "f"]).forEach((label, index) => { headings[index].textContent = label; });
+  }
   $("sim-frontier").replaceChildren();
   const comparison = findRoute(graph, a.nodeId, b.nodeId, "dijkstra");
   currentResult = {
     start: a.name,
     goal: b.name,
-    astar: result,
+    algorithm,
+    result,
+    astar: bfs ? findRoute(graph, a.nodeId, b.nodeId, "astar") : result,
+    ...(bfs ? { bfs: result } : {}),
     dijkstra: comparison,
     blockedEdgeIds: [...blockedEdges],
     source: data.source,
@@ -197,6 +235,7 @@ function renderRoute({ fit = true, reveal = true } = {}) {
     return [n.lat, n.lng];
   });
   routeLine = line;
+  if (line.length > 1) updateCompass(graph.nodes.get(result.path[0]), graph.nodes.get(result.path[1]));
   if (line.length > 1) {
     L.polyline(line, {
       color: "#fff",
@@ -292,7 +331,7 @@ function renderRoute({ fit = true, reveal = true } = {}) {
     button.append(icon, text, distance);
     button.onclick = () => {
       playback.pause();
-      simulationLayer.clearLayers();
+      clearSimulation();
       $("astar-map-card").hidden = true;
       map.invalidateSize({ pan: false });
       lastFrame = null;
@@ -328,8 +367,9 @@ function renderRoute({ fit = true, reveal = true } = {}) {
     $("steps").append(li);
   }
   $("metrics").textContent =
-    `A*: ${result.expandedNodes} nút mở rộng · ${result.executionTimeMs.toFixed(2)} ms. Dijkstra: ${comparison.expandedNodes} nút · ${comparison.executionTimeMs.toFixed(2)} ms. Chênh lệch khoảng cách: ${Math.abs(comparison.totalDistance - result.totalDistance).toFixed(6)} m.`;
-  $("route-explanation").replaceChildren(...explainRoute(result, comparison, blockedEdges.size).map((reason) => {
+    `${bfs ? "BFS" : "A*"}: ${result.expandedNodes} nút · ${result.executionTimeMs.toFixed(2)} ms · ${fmt(result.totalDistance)}. Dijkstra: ${comparison.expandedNodes} nút · ${fmt(comparison.totalDistance)}. ${bfs ? "BFS tối ưu số cạnh, không tối ưu mét." : "Chênh lệch khoảng cách: " + Math.abs(comparison.totalDistance - result.totalDistance).toFixed(6) + " m."}`;
+  const reasons = bfs ? explainBfsRoute(result, currentResult.astar, blockedEdges.size) : explainRoute(result, comparison, blockedEdges.size);
+  $("route-explanation").replaceChildren(...reasons.map((reason) => {
     const item = document.createElement("li");
     item.textContent = reason;
     return item;
@@ -337,7 +377,7 @@ function renderRoute({ fit = true, reveal = true } = {}) {
   $("trace").replaceChildren();
   for (const t of result.trace) {
     const tr = document.createElement("tr");
-    for (const value of [
+    for (const value of bfs ? [t.nodeId, t.depth, t.distance.toFixed(1), "—"] : [
       t.nodeId,
       t.g.toFixed(1),
       t.h.toFixed(1),
@@ -355,8 +395,13 @@ function renderRoute({ fit = true, reveal = true } = {}) {
   status(
     result.totalDistance === 0
       ? "Hai điểm dùng chung nút đường; xem lưu ý tiếp cận bên dưới."
-      : "Đã tìm được tuyến ngắn nhất trên mạng đường OSM.",
+      : bfs ? "BFS đã tìm tuyến ít đoạn đường nhất; xem đối chiếu chiều dài với A*." : "Đã tìm được tuyến ngắn nhất trên mạng đường OSM.",
   );
+  if (bfs && reveal) {
+    $("simulation").hidden = false;
+    playback.play();
+    revealSimulationMap();
+  }
 }
 const playback = createPlayback({
   delay: () => Number($("sim-speed").value),
@@ -375,84 +420,130 @@ const playback = createPlayback({
     $("sim-step").textContent = `${index + 1} / ${total}`;
   },
 });
+function pauseSimulation() {
+  playback.pause();
+  motion.stop();
+  $("map").classList.add("search-paused");
+}
 function drawSimulationFrame(frame, state) {
+  $("map").classList.remove("search-paused");
+  if (state.index <= simulationIndex) clearSimulation();
+  motion.stop();
   lastFrame = frame;
   stepLayer.clearLayers();
-  simulationLayer.clearLayers();
   if (map.hasLayer(routeLayer)) map.removeLayer(routeLayer);
-  const scores = new Map(currentResult.astar.trace.slice(0, state.index + 1).map((item) => [item.nodeId, item]));
+  const bfs = currentResult.algorithm === "bfs";
+  const frames = currentResult.result.steps;
+  for (let i = simulationIndex + 1; i <= state.index; i++) {
+    const item = frames[i];
+    for (const next of item.relaxations) {
+      const key = `${item.nodeId}:${next.nodeId}`;
+      if (simulationEdges.has(key)) continue;
+      const a = graph.nodes.get(item.nodeId), b = graph.nodes.get(next.nodeId);
+      const line = L.polyline([[a.lat, a.lng], [b.lat, b.lng]], {
+        color: "#489ac4", weight: 3, opacity: 0.45, interactive: false,
+        className: "search-edge",
+      }).addTo(simulationLayer);
+      simulationEdges.set(key, line);
+      const element = line.getElement();
+      if (i === state.index && !reducedMotion() && element) {
+        const length = element.getTotalLength();
+        element.style.setProperty("--edge-length", length);
+        element.style.animation = `search-discover ${Math.min(400, Number($("sim-speed").value) * 0.7)}ms ease-out both`;
+        element.addEventListener("animationend", () => {
+          element.style.removeProperty("animation");
+          element.style.removeProperty("--edge-length");
+        }, { once: true });
+      }
+    }
+  }
+  simulationIndex = state.index;
+  const scores = new Map(currentResult.result.trace.slice(0, state.index + 1).map((item) => [item.nodeId, item]));
   for (const item of frame.open) scores.set(item.nodeId, item);
   scores.set(frame.nodeId, frame);
-  const labels = new Set([frame.nodeId, ...frame.open.slice(0, 4).map((item) => item.nodeId)]);
-  const drawNode = (id, color, radius) => {
-    const node = graph.nodes.get(id);
-    const values = scores.get(id);
-    const label = document.createElement("span");
-    const name = document.createElement("strong");
-    name.textContent = `Nút ${id}`;
-    label.append(name);
-    if (values) {
-      const costs = document.createElement("span");
-      costs.textContent = `g ${values.g.toFixed(1)} · h ${values.h.toFixed(1)} · f ${values.f.toFixed(1)} m`;
-      label.append(costs);
+  const labels = new Set([frame.nodeId, ...frame.open.slice(0, 3).map((item) => item.nodeId)]);
+  const visible = new Map(frame.closed.map((id) => [id, { color: "#8058a5", radius: 4 }]));
+  for (const item of frame.open) visible.set(item.nodeId, { color: "#268ad0", radius: 5 });
+  visible.set(frame.nodeId, { color: "#db9b00", radius: 8 });
+  for (const [id, style] of visible) {
+    const node = graph.nodes.get(id), values = scores.get(id);
+    let entry = simulationNodes.get(id);
+    if (!entry) {
+      const marker = L.circleMarker([node.lat, node.lng], { color: "white", weight: 1.5, fillOpacity: 0.95 }).addTo(simulationLayer);
+      entry = { marker };
+      simulationNodes.set(id, entry);
     }
-    L.circleMarker([node.lat, node.lng], {
-      radius,
-      color: "white",
-      weight: 1.5,
-      fillColor: color,
-      fillOpacity: 0.95,
-    })
-      .bindTooltip(label, { permanent: labels.has(id), direction: id === frame.nodeId ? "bottom" : "top", className: "node-cost-label", offset: [0, id === frame.nodeId ? 12 : -7] })
-      .addTo(simulationLayer);
-  };
-  for (const id of frame.closed) if (id !== frame.nodeId) drawNode(id, "#8058a5", 4);
-  for (const item of frame.open) drawNode(item.nodeId, "#268ad0", 5);
-  drawNode(frame.nodeId, "#db9b00", 8);
-  if (frame.path.length > 1 && !frame.finished)
-    L.polyline(
-      frame.path.map((id) => {
-        const n = graph.nodes.get(id);
-        return [n.lat, n.lng];
-      }),
-      { color: "#db9b00", weight: 4, dashArray: "6 5", interactive: false },
-    ).addTo(simulationLayer);
+    const signature = `${style.color}:${style.radius}`;
+    if (entry.style !== signature) {
+      entry.marker.setStyle({ fillColor: style.color }).setRadius(style.radius);
+      entry.style = signature;
+    }
+    const text = bfs ? `Lớp ${values.depth} · ${values.distance.toFixed(1)} m` : `g ${values.g.toFixed(1)} · h ${values.h.toFixed(1)} · f ${values.f.toFixed(1)} m`;
+    const labelKey = `${labels.has(id)}:${id === frame.nodeId}:${text}`;
+    if (entry.label !== labelKey) {
+      const label = document.createElement("span"), name = document.createElement("strong"), costs = document.createElement("span");
+      name.textContent = `Nút ${id}`;
+      costs.textContent = text;
+      label.append(name, costs);
+      entry.marker.unbindTooltip().bindTooltip(label, {
+        permanent: labels.has(id), direction: id === frame.nodeId ? "bottom" : "top",
+        className: "node-cost-label", offset: [0, id === frame.nodeId ? 12 : -7],
+      });
+      entry.label = labelKey;
+    }
+  }
+  const points = frame.path.map((id) => { const n = graph.nodes.get(id); return [n.lat, n.lng]; });
+  if (!simulationPath) simulationPath = L.polyline([], { color: "#db9b00", weight: 4, opacity: 0.9, interactive: false }).addTo(simulationLayer);
+  simulationPath.setLatLngs(frame.finished ? [] : points);
+  const focused = graph.nodes.get(frame.nodeId);
+  if (!simulationCursor) simulationCursor = L.circleMarker([focused.lat, focused.lng], {
+    radius: 7, color: "white", weight: 3, fillColor: "#f8a414", fillOpacity: 1,
+    interactive: false, className: "search-cursor",
+  }).addTo(simulationLayer);
+  const parent = graph.nodes.get(frame.path.at(-2)) || focused;
+  updateCompass(parent, focused);
+  motion.start(reducedMotion() ? 0 : Math.min(600, Number($("sim-speed").value) * 0.75), (progress) => {
+    simulationCursor?.setLatLng([
+      parent.lat + (focused.lat - parent.lat) * progress,
+      parent.lng + (focused.lng - parent.lng) * progress,
+    ]);
+  });
   if (frame.finished && !frame.noRoute) routeLayer.addTo(map);
   $("sim-caption").textContent = frame.finished
-    ? frame.noRoute
-      ? "Đã xét hết các nút có thể tới, không tìm thấy đường đi."
-      : "Đã đến nút đích và truy vết tuyến ngắn nhất."
-    : `Đang xét nút ${frame.nodeId}: ${frame.open.length} nút chờ xét, ${frame.closed.length} nút đã xét.`;
-  $("sim-values").textContent =
-    `g = ${frame.g.toFixed(1)} m · h = ${frame.h.toFixed(1)} m · f = ${frame.f.toFixed(1)} m`;
+    ? frame.noRoute ? "Đã xét hết các nút có thể tới, không tìm thấy đường đi."
+      : bfs ? "BFS đã đến đích với số cạnh ít nhất." : "Đã đến nút đích và truy vết tuyến ngắn nhất."
+    : `${bfs ? "BFS" : "A*"} đang xét nút ${frame.nodeId}: ${frame.open.length} nút chờ, ${frame.closed.length} nút đã xét.`;
+  $("sim-values").textContent = bfs
+    ? `Độ sâu ${frame.depth} cạnh · ${frame.distance.toFixed(1)} m · ${frame.open.length} nút trong FIFO.`
+    : `g = ${frame.g.toFixed(1)} m · h = ${frame.h.toFixed(1)} m · f = ${frame.f.toFixed(1)} m`;
   $("sim-reason").textContent = explainFrame(frame);
   $("astar-map-card").hidden = false;
-  $("astar-node").textContent = `Bước ${state.index + 1}/${state.total} · Nút ${frame.nodeId}`;
-  for (const key of ["g", "h", "f"]) $("astar-" + key).textContent = frame[key].toFixed(1) + " m";
-  $("astar-choice").textContent = frame.finished ? (frame.noRoute ? "Không có tuyến tới đích." : "Đã tới đích · h = 0 · f = tổng chiều dài tuyến.") : "Chọn f nhỏ nhất trong hàng chờ trước bước này. Các nút xanh là hàng chờ sau khi cập nhật.";
+  $("astar-map-card").classList.toggle("bfs-card", bfs);
+  $("astar-node").textContent = `${bfs ? "BFS" : "A*"} · Bước ${state.index + 1}/${state.total} · Nút ${frame.nodeId}`;
+  const metrics = bfs ? [frame.depth + " cạnh", String(frame.open.length), frame.distance.toFixed(1) + " m"] : [frame.g, frame.h, frame.f].map((n) => n.toFixed(1) + " m");
+  ["g", "h", "f"].forEach((key, index) => { $("astar-" + key).textContent = metrics[index]; });
+  $("astar-choice").textContent = bfs
+    ? frame.finished ? (frame.noRoute ? "Không có tuyến tới đích." : "Tới đích với ít cạnh nhất. Không tối ưu chiều dài mét.") : "Lấy đầu hàng FIFO; thêm các nút mới vào cuối hàng."
+    : frame.finished ? (frame.noRoute ? "Không có tuyến tới đích." : "Đã tới đích · h = 0 · f = tổng chiều dài tuyến.") : "Chọn f nhỏ nhất trong hàng chờ trước bước này.";
   map.invalidateSize({ pan: false });
-  const focused = graph.nodes.get(frame.nodeId);
   map.panInside([focused.lat, focused.lng], {
     paddingTopLeft: [100, 165],
     paddingBottomRight: [120, Math.min(map.getSize().y - 210, $("astar-map-card").offsetHeight + 165)],
-    animate: false,
+    animate: !reducedMotion(), duration: 0.25,
   });
   $("sim-frontier").replaceChildren();
-  for (const item of frame.open) {
+  frame.open.forEach((item, index) => {
     const tr = document.createElement("tr");
-    for (const value of [
-      item.nodeId,
-      item.g.toFixed(1),
-      item.h.toFixed(1),
-      item.f.toFixed(1),
-    ]) {
+    const values = bfs ? [item.nodeId, item.depth, item.distance.toFixed(1), index + 1] : [item.nodeId, item.g.toFixed(1), item.h.toFixed(1), item.f.toFixed(1)];
+    for (const value of values) {
       const td = document.createElement("td");
       td.textContent = value;
       tr.append(td);
     }
     $("sim-frontier").append(tr);
-  }
+  });
 }
+
 function syncNetworkVisibility() {
   if (!map || !networkLayer) return;
   if (networkVisible || mapMode === "closures") networkLayer.addTo(map);
@@ -627,7 +718,7 @@ function updateClosures(message) {
     const mode = mapMode;
     renderRoute();
     setMapMode(mode);
-    if (currentResult?.astar.path.length)
+    if (currentResult?.result.path.length)
       status(message + " Tuyến đã được tính lại theo trạng thái đường mới.");
   } else status(message + " Bấm Tìm đường để tính tuyến.");
 }
@@ -827,7 +918,7 @@ async function init(snapshot = null, live = false) {
     stepLayer = L.layerGroup().addTo(map);
     $("fit-route").onclick = () => {
       playback.pause();
-      simulationLayer.clearLayers();
+    clearSimulation();
       $("astar-map-card").hidden = true;
       map.invalidateSize({ pan: false });
       lastFrame = null;
@@ -951,7 +1042,7 @@ async function init(snapshot = null, live = false) {
             playback.restart();
             if (previous.playing) playback.play();
           }
-          if (currentResult?.astar.path.length) status("Dữ liệu vừa cập nhật. Tuyến và các bước A* đã được tính lại.");
+          if (currentResult?.result.path.length) status("Dữ liệu vừa cập nhật. Tuyến và các bước tìm kiếm đã được tính lại.");
         } else status("Dữ liệu vừa cập nhật; điểm đã chọn không còn hợp lệ. Hãy chọn lại hai điểm.", true);
       }
     }
@@ -1004,14 +1095,14 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") setMapMode("");
 });
 $("sim-play").onclick = () =>
-  $("sim-play").dataset.playing === "true" ? playback.pause() : playback.play();
+  $("sim-play").dataset.playing === "true" ? pauseSimulation() : playback.play();
 $("sim-next").onclick = () => playback.next();
 $("sim-restart").onclick = () => playback.restart();
 $("sim-progress").oninput = () =>
   playback.seek(Number($("sim-progress").value));
 $("sim-close").onclick = () => {
   playback.pause();
-  simulationLayer.clearLayers();
+  clearSimulation();
   routeLayer.addTo(map);
   $("simulation").hidden = true;
   $("astar-map-card").hidden = true;
@@ -1021,11 +1112,24 @@ $("sim-close").onclick = () => {
 $("astar-card-close").onclick = () => $("sim-close").click();
 $("map-sim-play").onclick = () => $("sim-play").click();
 $("map-sim-next").onclick = () => playback.next();
-$("map-sim-end").onclick = () => playback.seek(currentResult.astar.steps.length - 1);
+$("map-sim-end").onclick = () => playback.seek(currentResult.result.steps.length - 1);
 $("show-simulation").onclick = () => {
   $("simulation").hidden = false;
   if (!lastFrame) playback.restart();
   else $("astar-map-card").hidden = false;
+  revealSimulationMap();
+};
+function revealSimulationMap() {
+  if (window.matchMedia("(max-width: 760px)").matches)
+    $("map").scrollIntoView({ block: "start", behavior: reducedMotion() ? "instant" : "smooth" });
+}
+$("algorithm").onchange = () => {
+  const bfs = $("algorithm").value === "bfs";
+  $("algorithm-note").textContent = bfs ? "BFS duyệt từng lớp bằng FIFO, tìm tuyến ít cạnh nhất; không tối ưu chiều dài mét." : "A* ưu tiên f = g + h để tìm tuyến ngắn nhất theo mét.";
+  if (currentResult) renderRoute();
+};
+$("compass").onclick = () => {
+  status("La bàn: kim đỏ chỉ Bắc, kim xanh chỉ hướng đoạn đường đang xét. Bản đồ luôn giữ Bắc ở trên.");
 };
 $("find").disabled = true;
 $("gps").disabled = true;

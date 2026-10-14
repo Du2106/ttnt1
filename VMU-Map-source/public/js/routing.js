@@ -46,6 +46,7 @@ export function findRoute(
   algorithm = "astar",
   options = {},
 ) {
+  if (algorithm === "bfs") return findBreadthFirstRoute(graph, start, goal, options);
   const began = performance.now();
   if (!graph.nodes.has(start) || !graph.nodes.has(goal))
     throw Error("Điểm đầu hoặc điểm đến không hợp lệ");
@@ -144,6 +145,55 @@ export function findRoute(
     trace,
     steps,
   };
+}
+export function findBreadthFirstRoute(graph, start, goal, options = {}) {
+  const began = performance.now();
+  if (!graph.nodes.has(start) || !graph.nodes.has(goal))
+    throw Error("Điểm đầu hoặc điểm đến không hợp lệ");
+  const queue = [start], discovered = new Set([start]), closed = [];
+  const parents = new Map(), depth = new Map([[start, 0]]), distance = new Map([[start, 0]]);
+  const trace = [], steps = [];
+  let head = 0;
+  const score = (nodeId) => ({ nodeId, depth: depth.get(nodeId), distance: distance.get(nodeId) });
+  function pathTo(id) {
+    const path = [id], edges = [];
+    while (parents.has(path[0])) {
+      const parent = parents.get(path[0]);
+      path.unshift(parent.from);
+      edges.unshift(parent.edge);
+    }
+    return { path, edges };
+  }
+  while (head < queue.length) {
+    const candidates = options.captureSteps ? queue.slice(head).map(score) : [];
+    const current = queue[head++], relaxations = [];
+    closed.push(current);
+    trace.push(score(current));
+    if (current !== goal) {
+      for (const next of graph.adj.get(current)) {
+        if (discovered.has(next.to)) continue;
+        discovered.add(next.to);
+        parents.set(next.to, { from: current, edge: next.edge });
+        depth.set(next.to, depth.get(current) + 1);
+        distance.set(next.to, distance.get(current) + next.cost);
+        queue.push(next.to);
+        if (options.captureSteps) relaxations.push({ nodeId: next.to, edgeId: next.edge.id });
+      }
+    }
+    const reached = current === goal;
+    if (options.captureSteps) steps.push({
+      ...score(current), algorithm: "bfs", candidates, relaxations,
+      open: queue.slice(head).map(score), closed: [...closed],
+      path: pathTo(current).path, finished: reached,
+    });
+    if (reached) return {
+      ...pathTo(goal), totalDistance: distance.get(goal),
+      expandedNodes: trace.length, executionTimeMs: performance.now() - began, trace, steps,
+    };
+  }
+  if (steps.length) Object.assign(steps.at(-1), { finished: true, noRoute: true });
+  return { path: [], edges: [], totalDistance: 0, expandedNodes: trace.length,
+    executionTimeMs: performance.now() - began, trace, steps };
 }
 export function nearestNode(graph, point) {
   let result = null,

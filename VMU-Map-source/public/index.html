@@ -72,6 +72,12 @@
           <button class="primary" id="find" type="submit">
             Tìm đường đi bộ <span>⌁</span>
           </button>
+          <label class="algorithm-label" for="algorithm">Thuật toán tìm đường</label>
+          <select id="algorithm">
+            <option value="astar">A* · Ngắn nhất theo mét</option>
+            <option value="bfs">BFS · Ít đoạn đường nhất</option>
+          </select>
+          <p id="algorithm-note" class="algorithm-note">A* ưu tiên f = g + h để tìm tuyến ngắn nhất theo mét.</p>
         </form>
         <button
           id="pick-start"
@@ -165,7 +171,7 @@
             <ol id="route-explanation"></ol>
           </details>
           <details id="research">
-            <summary>So sánh A* và Dijkstra</summary>
+            <summary>Đối chiếu thuật toán</summary>
             <div id="metrics"></div>
             <button id="download" class="text-button">
               Tải kết quả thực nghiệm
@@ -187,7 +193,7 @@
         </section>
         <section id="simulation" hidden class="tool-panel simulation">
           <div class="section-title">
-            <h2>Mô phỏng A*</h2>
+            <h2 id="simulation-title">Mô phỏng A*</h2>
             <button id="sim-close" aria-label="Ẩn mô phỏng">✕</button>
           </div>
           <p id="sim-caption" role="status" aria-live="polite">
@@ -223,7 +229,7 @@
           <p id="sim-values"></p>
           <p id="sim-reason" class="sim-reason"></p>
           <details>
-            <summary>Các nút chờ xét theo f</summary>
+            <summary id="frontier-title">Các nút chờ xét theo f</summary>
             <div class="trace-wrap">
               <table>
                 <thead>
@@ -267,7 +273,7 @@
         <div id="map"></div>
         <section id="astar-map-card" class="astar-map-card" hidden aria-label="Giá trị A star tại nút đang xét">
           <div class="section-title"><strong id="astar-node">A* đang xét</strong><button id="astar-card-close" aria-label="Ẩn mô phỏng trên bản đồ">✕</button></div>
-          <div class="astar-values"><span><b>g</b><output id="astar-g">—</output><small>Đã đi từ đầu</small></span><span><b>h</b><output id="astar-h">—</output><small>Ước lượng tới đích</small></span><span><b>f = g + h</b><output id="astar-f">—</output><small>Ưu tiên nhỏ nhất</small></span></div>
+          <div class="astar-values"><span><b id="metric-g">g</b><output id="astar-g">—</output><small id="hint-g">Đã đi từ đầu</small></span><span><b id="metric-h">h</b><output id="astar-h">—</output><small id="hint-h">Ước lượng tới đích</small></span><span><b id="metric-f">f = g + h</b><output id="astar-f">—</output><small id="hint-f">Ưu tiên nhỏ nhất</small></span></div>
           <p id="astar-choice"></p>
           <div class="sim-controls"><button id="map-sim-play" class="secondary">Chạy</button><button id="map-sim-next" class="secondary">Từng bước</button><button id="map-sim-end" class="text-button">Kết quả</button></div>
         </section>
@@ -305,6 +311,20 @@
             ⌘
           </button>
         </div>
+        <button id="compass" class="mini-compass" aria-label="La bàn mini Bắc ở trên" title="Kim đỏ chỉ Bắc. Kim xanh chỉ hướng đoạn đường đang xét, không phải hướng thiết bị.">
+          <svg viewBox="0 0 72 72" aria-hidden="true">
+            <circle cx="36" cy="36" r="30" fill="white" stroke="#d6e2e9"/>
+            <text x="36" y="14" text-anchor="middle" class="compass-north">B</text>
+            <text x="36" y="64" text-anchor="middle">N</text>
+            <text x="10" y="39" text-anchor="middle">T</text>
+            <text x="62" y="39" text-anchor="middle">Đ</text>
+            <path d="M36 18 30 38 36 35 42 38Z" fill="#d93025"/>
+            <path d="M36 54 30 38 36 41 42 38Z" fill="#acbbc7"/>
+            <g id="compass-course" hidden><path d="M36 21 40 43 36 40 32 43Z" fill="#1479d6"/></g>
+            <circle cx="36" cy="37" r="3" fill="#254b62"/>
+          </svg>
+          <span id="compass-caption">Bắc ở trên</span>
+        </button>
         <div class="map-legend">
           <span><i class="legend-route"></i> Tuyến đi bộ</span
           ><span><i class="legend-campus"></i> Khuôn viên</span

@@ -1022,6 +1022,30 @@ td:first-child {
 .node-cost-label { background: #fffef6; border: 1px solid #d6bf73; border-radius: 6px; padding: 5px 8px; color: #243748; box-shadow: 0 2px 6px #0002; }
 .node-cost-label strong, .node-cost-label span span { display: block; }
 .node-cost-label span span { font-size: 11px; font-variant-numeric: tabular-nums; }
+.algorithm-label { margin: 16px 0 7px; }
+.algorithm-note { font-size: 12px; margin: 7px 0 0; line-height: 1.5; }
+.mini-compass {
+  position: absolute; z-index: 400; right: 20px; top: 226px;
+  display: grid; justify-items: center; width: 82px; padding: 4px;
+  border: 1px solid #d6e2e9; border-radius: 12px; background: #fffffff2;
+  color: #315368; box-shadow: 0 3px 12px #15334115;
+}
+.mini-compass svg { width: 66px; height: 66px; }
+.mini-compass svg text { font-size: 9px; font-family: inherit; fill: #557383; }
+.mini-compass svg .compass-north { fill: #d93025; font-weight: 700; }
+.mini-compass span { font-size: 9px; padding-bottom: 4px; white-space: nowrap; }
+.mini-compass:focus-visible { outline: 2px solid #1a73e8; outline-offset: 3px; }
+.bfs-card { border-color: #4ca4c3; }
+.bfs-card .astar-values > span { background: #edf7fb; }
+.search-cursor { filter: drop-shadow(0 0 5px #f8a414); }
+.search-paused .search-edge { animation-play-state: paused !important; }
+@keyframes search-discover {
+  from { stroke-dasharray: var(--edge-length); stroke-dashoffset: var(--edge-length); }
+  to { stroke-dasharray: var(--edge-length); stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-edge { animation: none !important; }
+}
 @media (max-width: 760px) {
   .map-panel:has(.astar-map-card:not([hidden])) { height: 72dvh; min-height: 490px; }
   .astar-map-card { left: 10px; bottom: 75px; width: calc(100% - 20px); padding: 10px; }
@@ -1031,6 +1055,9 @@ td:first-child {
   .astar-map-card p { font-size: 11px; }
   .astar-map-card #astar-choice { display: none; }
   .astar-values > span { padding: 6px; }
+  .mini-compass { right: auto; left: 13px; top: 125px; width: 66px; border-radius: 9px; }
+  .mini-compass svg { width: 48px; height: 48px; }
+  .mini-compass span { font-size: 8px; }
 }
 @media (max-width: 760px) {
   .map-mode-hint {
