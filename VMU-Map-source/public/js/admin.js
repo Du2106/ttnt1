@@ -13,6 +13,7 @@ let service,
   endpointPin,
   dirty = false;
 let liveSync;
+let formEdited = false, saving = false, editVersion = 0;
 let entrance, entranceLayer;
 function previewEntrance() {
   entranceLayer?.remove();
@@ -42,10 +43,11 @@ const roads = () => [
   ...new Map((data?.edges || []).map((e) => [key(e), e])).values(),
 ];
 function changed() {
+  editVersion++;
   dirty = true;
   $("draft-status").textContent =
     "Có thay đổi trong bản nháp chưa lưu trực tuyến.";
-  $("publish").disabled = !session;
+  $("publish").disabled = saving || !session;
 }
 function updateMapDraft(position) {
   const place = data.places.find(item => item.id === selected);
@@ -69,10 +71,11 @@ function authorized() {
   $("import-data").disabled = !allowed;
   $("logout").hidden = !allowed;
   $("login-panel").hidden = allowed;
-  $("publish").disabled = !allowed || !dirty || !data;
+  $("publish").disabled = saving || !allowed || !dirty || !data;
   $("export-data").disabled = !data;
 }
 function fill(place) {
+  formEdited = false;
   selected = place.id;
   for (const [id, value] of Object.entries({
     "place-id": place.id,
@@ -113,7 +116,10 @@ function renderPlaces() {
     const b = document.createElement("button");
     b.textContent = p.name;
     b.classList.toggle("active", selected === p.id);
-    b.onclick = () => fill(p);
+    b.onclick = () => {
+      if (!applyPendingForm()) return;
+      fill(data.places.find(item => item.id === p.id));
+    };
     $("place-list").append(b);
   }
 }
@@ -292,7 +298,7 @@ $("clear-entrance").onclick = () => {
   updateMapDraft();
 };
 $("new-place").onclick = () => {
-  if (!session) return;
+  if (!session || !applyPendingForm()) return;
   const n = data.nodes[0],
     p = {
       id: "place-" + crypto.randomUUID(),
@@ -308,9 +314,16 @@ $("new-place").onclick = () => {
   fill(p);
   render();
 };
-$("place-form").onsubmit = (e) => {
-  e.preventDefault();
-  if (!session) return;
+function markFormEdited(event) {
+  if (!session || !event.target.matches("input, select") || event.target.id === "map-edit-mode") return;
+  formEdited = true;
+  changed();
+}
+$("place-form").oninput = markFormEdited;
+$("place-form").onchange = markFormEdited;
+function applyPendingForm() {
+  if (!formEdited) return true;
+  if (!$("place-form").reportValidity()) return false;
   try {
     const p = data.places.find((p) => p.id === $("place-id").value),
       node = data.nodes.find((n) => n.id === $("place-node").value);
@@ -328,22 +341,27 @@ $("place-form").onsubmit = (e) => {
     next.accessDistance = Math.round(haversine(next, node));
     if (entrance) next.entrance = { ...entrance };
     else delete next.entrance;
-    delete next.arrivalWayId;
+    if (next.nodeId !== p.nodeId || next.arrivalLabel !== (p.arrivalLabel || "")) delete next.arrivalWayId;
     const candidate = {
       ...data,
       places: data.places.map((item) => (item.id === p.id ? next : item)),
     };
     validateDataset(candidate);
     data = candidate;
-    changed();
-    render();
-    fill(next);
-    notice(
-      "Đã cập nhật bản nháp. Bấm Lưu trực tuyến để áp dụng cho mọi người.",
-    );
+    formEdited = false;
+    pin?.setLatLng([next.lat, next.lng]);
+    pin?.setTooltipContent(label(next.name));
+    return true;
   } catch (error) {
     notice(error.message, true);
+    return false;
   }
+}
+$("place-form").onsubmit = (e) => {
+  e.preventDefault();
+  if (!session || !applyPendingForm()) return;
+  render();
+  notice("Đã cập nhật bản nháp. Bấm Lưu trực tuyến để áp dụng cho mọi người.");
 };
 $("delete-place").onclick = () => {
   if (!session || !selected) return;
@@ -361,11 +379,18 @@ $("delete-place").onclick = () => {
   if (data.places.length) fill(data.places[0]);
 };
 $("publish").onclick = async () => {
-  if (!session || !dirty) return;
+  if (!session || !dirty || saving || !applyPendingForm()) return;
+  saving = true;
+  const version = editVersion;
   $("publish").disabled = true;
   try {
     revision = await service.save(data, revision, session.access_token);
+    if (version !== editVersion) {
+      notice("Đã lưu thay đổi tại thời điểm bấm. Bạn vừa chỉnh thêm, hãy bấm Lưu trực tuyến lần nữa.");
+      return;
+    }
     dirty = false;
+    renderPlaces();
     $("draft-status").textContent =
       "Đã lưu lúc " + new Date(revision).toLocaleString("vi-VN");
     notice("Đã lưu dữ liệu dùng chung. Các trang bản đồ đang mở sẽ tự nhận cập nhật.");
@@ -373,6 +398,7 @@ $("publish").onclick = async () => {
   } catch (error) {
     notice(error.message, true);
   } finally {
+    saving = false;
     authorized();
   }
 };
