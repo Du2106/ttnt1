@@ -7,11 +7,12 @@
     <link rel="icon" href="assets/vmu-logo.png" />
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="css/admin.css" />
+    <link rel="stylesheet" href="css/liquid-glass.css" />
     <script defer src="vendor/leaflet/leaflet.js"></script>
     <script defer src="vendor/supabase.js"></script>
     <script type="module" src="js/admin.js"></script>
   </head>
-  <body>
+  <body class="liquid-glass">
     <header>
       <a class="brand" href="./"
         ><img src="assets/vmu-logo.png" alt="Logo VMU" /><span
@@ -132,10 +133,16 @@
                   maxlength="250"
                   placeholder="Ví dụ: Đường phía trước tòa A4"
               /></label>
-              <p class="hint">
-                Bấm bản đồ để đặt tọa độ địa điểm và chọn nút đường gần nhất.
-                Nút đường đích có thể đổi riêng để dẫn đến đúng phía tòa nhà.
-              </p>
+              <label>Thao tác khi bấm bản đồ
+                <select id="map-edit-mode">
+                  <option value="place">Đặt vị trí nhãn tòa nhà</option>
+                  <option value="anchor">Chọn nút đường nối vào cổng</option>
+                  <option value="entrance">Đánh dấu cổng đi bộ</option>
+                </select>
+              </label>
+              <p id="entrance-status" aria-live="polite"></p>
+              <button type="button" id="clear-entrance">Bỏ ghim cổng</button>
+              <p class="hint">Chọn nút đường có lối đi bộ trực tiếp tới cửa, rồi đánh dấu cổng. Kiểm tra đoạn nối màu xanh trên bản đồ trước khi cập nhật bản nháp.</p>
               <div class="actions">
                 <button type="submit">Cập nhật bản nháp</button
                 ><button id="delete-place" type="button" class="danger">

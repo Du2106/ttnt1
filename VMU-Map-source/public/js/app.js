@@ -1,4 +1,5 @@
 import { prepareGraph, findRoute, nearestNode } from "./routing.js";
+import { withEntrances } from "./entrances.js";
 import { getDevicePosition, locationErrorMessage } from "./location.js";
 import { createPlayback } from "./simulation.js";
 import { createDataService } from "./data-service.js";
@@ -280,7 +281,9 @@ function renderRoute({ fit = true, reveal = true } = {}) {
     }) +
     " · đi bộ 4,8 km/h";
   $("route-names").textContent = a.name + " → " + b.name;
-  $("arrival-note").textContent = b.arrivalLabel
+  $("arrival-note").textContent = b.entrance
+    ? `Tuyến kết thúc tại cổng ${b.name} do quản trị viên đánh dấu. Khoảng cách tuyến bao gồm lối đi bộ tới cổng.`
+    : b.arrivalLabel
     ? `Điểm đến: ${b.arrivalLabel}. Đầu tuyến cách điểm chọn ~${a.accessDistance} m (đường thẳng). Tuyến kết thúc trên đường phía trước tòa, chưa bao gồm đoạn đi vào cửa tòa nhà.`
     : `Tuyến đến nút đường gần địa điểm. Đầu tuyến cách điểm chọn ~${a.accessDistance} m; cuối tuyến cách địa điểm ~${b.accessDistance} m (đường thẳng). Đoạn tiếp cận này chưa xác minh và không tính vào khoảng cách tuyến.`;
   $("steps").replaceChildren();
@@ -741,6 +744,7 @@ async function init(snapshot = null, live = false) {
       throw Error(
         "Chưa có dữ liệu trên Supabase. Quản trị viên cần nhập bản đồ tại /admin.html",
       );
+    data = withEntrances(data);
     baseGraph = prepareGraph(data);
     blockedEdges = new Set([...blockedEdges].filter((id) => data.edges.some((edge) => edge.id === id)));
     graph = prepareGraph(data, blockedEdges);

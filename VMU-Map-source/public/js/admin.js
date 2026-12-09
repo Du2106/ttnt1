@@ -13,6 +13,21 @@ let service,
   endpointPin,
   dirty = false;
 let liveSync;
+let entrance, entranceLayer;
+function previewEntrance() {
+  entranceLayer?.remove();
+  entranceLayer = L.layerGroup().addTo(map);
+  const anchor = data.nodes.find(n => n.id === $("place-node").value);
+  if (anchor) endpointPin?.setLatLng([anchor.lat, anchor.lng]);
+  $("clear-entrance").disabled = !entrance;
+  $("entrance-status").textContent = entrance
+    ? `Cổng đi bộ: ${entrance.lat.toFixed(6)}, ${entrance.lng.toFixed(6)}`
+    : "Chưa đánh dấu cổng đi bộ.";
+  if (!entrance || !anchor) return;
+  L.polyline([anchor, entrance], { color: "#137450", dashArray: "5 4" }).addTo(entranceLayer);
+  L.circleMarker(entrance, { radius: 6, color: "#137450", fillOpacity: 1 })
+    .bindTooltip("Cổng đi bộ").addTo(entranceLayer);
+}
 const notice = (text, error = false) => {
   $("notice").textContent = text;
   $("notice").classList.toggle("error", error);
@@ -68,6 +83,9 @@ function fill(place) {
     fillColor: "#e99a00",
     fillOpacity: 1,
   }).addTo(map);
+  entrance = place.entrance ?? null;
+  $("map-edit-mode").value = "place";
+  previewEntrance();
   map.setView([place.lat, place.lng], 18);
   renderPlaces();
 }
@@ -177,12 +195,23 @@ async function init() {
     overlays = L.layerGroup().addTo(map);
     map.on("click", (e) => {
       if (!session || !data) return;
+      if ($("map-edit-mode").value === "entrance") {
+        entrance = { lat: e.latlng.lat, lng: e.latlng.lng };
+        previewEntrance();
+        return;
+      }
       const near = nearestNode(prepareGraph(data), e.latlng);
+      if (!near.node) return;
+      if ($("map-edit-mode").value === "anchor") {
+        $("place-node").value = near.node.id;
+        previewEntrance();
+        return;
+      }
       $("place-lat").value = e.latlng.lat.toFixed(7);
       $("place-lng").value = e.latlng.lng.toFixed(7);
-      $("place-node").value = near.node.id;
+      if (!entrance) $("place-node").value = near.node.id;
       pin?.setLatLng(e.latlng);
-      endpointPin?.setLatLng([near.node.lat, near.node.lng]);
+      previewEntrance();
     });
     await load();
     liveSync = createLiveSync({
@@ -242,6 +271,11 @@ $("logout").onclick = async () => {
 };
 $("place-search").oninput = renderPlaces;
 $("road-search").oninput = renderRoads;
+$("place-node").onchange = previewEntrance;
+$("clear-entrance").onclick = () => {
+  entrance = null;
+  previewEntrance();
+};
 $("new-place").onclick = () => {
   if (!session) return;
   const n = data.nodes[0],
@@ -277,6 +311,8 @@ $("place-form").onsubmit = (e) => {
       annotationSource: "Thông tin quản trị cập nhật",
     };
     next.accessDistance = Math.round(haversine(next, node));
+    if (entrance) next.entrance = { ...entrance };
+    else delete next.entrance;
     delete next.arrivalWayId;
     const candidate = {
       ...data,

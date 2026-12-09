@@ -50,6 +50,7 @@ export function validateDataset(data) {
       !text(place.name) ||
       !text(place.category) ||
       !validPoint(place) ||
+      (place.entrance != null && !validPoint(place.entrance)) ||
       !graph.nodes.has(place.nodeId) ||
       !Number.isFinite(place.accessDistance) ||
       place.accessDistance < 0
