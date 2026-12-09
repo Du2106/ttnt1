@@ -47,6 +47,21 @@ function changed() {
     "Có thay đổi trong bản nháp chưa lưu trực tuyến.";
   $("publish").disabled = !session;
 }
+function updateMapDraft(position) {
+  const place = data.places.find(item => item.id === selected);
+  if (!place || !session) return;
+  const anchor = data.nodes.find(node => node.id === $("place-node").value);
+  place.nodeId = anchor.id;
+  if (position) {
+    place.lat = position.lat;
+    place.lng = position.lng;
+  }
+  place.accessDistance = Math.round(haversine(place, anchor));
+  if (entrance) place.entrance = { ...entrance };
+  else delete place.entrance;
+  previewEntrance();
+  changed();
+}
 function authorized() {
   const allowed = Boolean(session);
   $("editor").disabled = !allowed || !data;
@@ -72,7 +87,7 @@ function fill(place) {
     $(id).value = value;
   pin?.remove();
   endpointPin?.remove();
-  pin = L.marker([place.lat, place.lng])
+  pin = L.marker([place.lat, place.lng], { interactive: false })
     .addTo(map)
     .bindTooltip(label(place.name));
   const node = data.nodes.find((n) => n.id === place.nodeId);
@@ -197,21 +212,21 @@ async function init() {
       if (!session || !data) return;
       if ($("map-edit-mode").value === "entrance") {
         entrance = { lat: e.latlng.lat, lng: e.latlng.lng };
-        previewEntrance();
+        updateMapDraft();
         return;
       }
       const near = nearestNode(prepareGraph(data), e.latlng);
       if (!near.node) return;
       if ($("map-edit-mode").value === "anchor") {
         $("place-node").value = near.node.id;
-        previewEntrance();
+        updateMapDraft();
         return;
       }
       $("place-lat").value = e.latlng.lat.toFixed(7);
       $("place-lng").value = e.latlng.lng.toFixed(7);
       if (!entrance) $("place-node").value = near.node.id;
       pin?.setLatLng(e.latlng);
-      previewEntrance();
+      updateMapDraft(e.latlng);
     });
     await load();
     liveSync = createLiveSync({
@@ -271,10 +286,10 @@ $("logout").onclick = async () => {
 };
 $("place-search").oninput = renderPlaces;
 $("road-search").oninput = renderRoads;
-$("place-node").onchange = previewEntrance;
+$("place-node").onchange = () => updateMapDraft();
 $("clear-entrance").onclick = () => {
   entrance = null;
-  previewEntrance();
+  updateMapDraft();
 };
 $("new-place").onclick = () => {
   if (!session) return;
