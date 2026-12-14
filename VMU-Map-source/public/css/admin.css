@@ -5,7 +5,8 @@
     Arial,
     sans-serif;
   color: #153b52;
-  background: #f3f7fa;
+  background: #fff;
+  color-scheme: only light;
   font-synthesis: none;
 }
 * {

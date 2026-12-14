@@ -935,11 +935,12 @@ async function init(snapshot = null, live = false) {
       color: "#377c9c",
       weight: 2,
       fillColor: "#d5e6db",
-      fillOpacity: 0.22,
+      fillOpacity: 0,
       dashArray: "7 5",
     }).addTo(map);
     contextShapes.push({
       layer: boundary,
+      diagram: { fillOpacity: 0, color: "#377c9c" },
       normal: { fillOpacity: 0.22, color: "#377c9c" },
       imagery: { fillOpacity: 0, color: "#8de4f0" },
     });
@@ -986,16 +987,16 @@ async function init(snapshot = null, live = false) {
     }
     for (const r of data.roads) {
       const road = L.polyline(r.points, {
-        color: "#ffffff",
+        color: "#dce5ea",
         weight: 8,
         opacity: 0.85,
         interactive: false,
       }).addTo(map);
       contextShapes.push({
         layer: road,
-        normal: { opacity: 0.85, weight: 5 },
-        diagram: { opacity: 1, weight: 8 },
-        imagery: { opacity: 0.45, weight: 2 },
+        normal: { opacity: 0.85, weight: 5, color: "#ffffff" },
+        diagram: { opacity: 1, weight: 8, color: "#dce5ea" },
+        imagery: { opacity: 0.45, weight: 2, color: "#ffffff" },
       });
     }
     function switchBackground(name) {

@@ -1,7 +1,8 @@
 :root {
   font-family: Inter, "Segoe UI", Arial, sans-serif;
   color: #163345;
-  background: #f6f9fb;
+  background: #fff;
+  color-scheme: only light;
   font-size: 16px;
   --navy: #073b55;
   --teal: #007f81;
@@ -372,7 +373,7 @@ footer {
   position: relative;
   min-width: 0;
   overflow: hidden;
-  background: #eaf0ed;
+  background: #fff;
 }
 #map {
   height: 100%;
@@ -496,10 +497,10 @@ footer {
   background: #1a73e8;
 }
 .map-panel.diagram #map {
-  background: #edf1e8;
+  background: #fff;
 }
 .map-panel.diagram .leaflet-container {
-  background: #edf1e8;
+  background: #fff;
 }
 .map-panel.diagram .map-label {
   background: #ffffffed;
@@ -1174,62 +1175,4 @@ td:first-child {
 }
 @media (min-width: 761px) {
   #map-expand { display: none; }
-}
-
-/* ---------- Chế độ tối theo cài đặt thiết bị ---------- */
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    color: #dbe7ee;
-    background: #0e1a21;
-    --navy: #7cc4e4;
-    --teal: #4fd1c5;
-    --muted: #93a9b5;
-    --line: #233641;
-  }
-  body, .header, .sidebar, .place, .result, dialog { background: #13232c; color: #dbe7ee; }
-  .header, .sidebar { border-color: var(--line); }
-  .brand, h1, h2, label, summary, .route-names, .direction-step, .direction-step strong { color: #e4eef3; }
-  p, .arrival-note, .directions-note, .step-distance, .direction-step small { color: var(--muted); }
-  input, select, textarea { background: #0f1d25; color: #e4eef3; border-color: #2a4250; }
-  .place:hover, .direction-step:hover, .direction-step[aria-pressed="true"] { background: #1a2f3a; }
-  .place-row, #steps li, .route-stats { border-color: var(--line); }
-  .place-symbol { background: #1c3340; color: #a8c6d6; }
-  .filters button { background: #1a2c36; color: #a8c0cc; }
-  .filters button.active { background: #0f3b3b; color: var(--teal); }
-  .primary { background: #1a6e8f; color: white; }
-  .primary:hover { background: #217fa3; }
-  .secondary { background: #182c36; border-color: #2c4755; color: #dbe7ee; }
-  .secondary:hover { background: #1f3846; }
-  .secondary[aria-pressed="true"] { background: #1a6e8f; }
-  .tool-panel { background: #10202a; }
-  .status.error { background: #3a1d19; color: #ffb4a6; }
-  .result { border-color: #26404f; }
-  .route-stats strong { color: #9fd5f0; }
-  .map-heading, .basemap-switch, .map-legend, .mini-compass, .map-toolbar button, .astar-map-card {
-    background: #13232cf0;
-    border-color: #2a4250;
-    color: #dbe7ee;
-  }
-  .basemap-switch button { color: #b9cdd8; }
-  .basemap-switch button[aria-pressed="true"], .map-toolbar button[aria-pressed="true"] { background: #1a6e8f; color: white; }
-  .mini-compass svg circle:first-child { fill: #13232c; stroke: #2a4250; }
-  .map-panel, .map-panel.diagram #map, .map-panel.diagram .leaflet-container { background: #1a262b; }
-  .map-panel.diagram .map-label { background: #13232cee; border-color: #13232c; color: #e4eef3; }
-  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #13232c; color: #dbe7ee; }
-  .place-card-body p { color: #c3d4dd; }
-  .popup-actions button { background: #1a6e8f; }
-  .popup-actions button.ghost { background: #1f3846; color: #dbe7ee; }
-  .leaflet-control-zoom a, .leaflet-bar a { background: #13232c; color: #dbe7ee; border-color: #2a4250; }
-  .leaflet-control-attribution, .leaflet-control-scale-line { background: #13232ccc !important; color: #93a9b5; }
-  .notice-banner { background: #3a2f10; border-color: #6b5520; color: #ffe2a0; }
-  .favorite[aria-pressed="false"] { color: #557080; }
-  .qr { border-color: #2a4250; }
-  dialog::backdrop { background: #000a; }
-}
-@media (prefers-color-scheme: dark) {
-  .campus-tag, .icon-button, .admin-link { background: #1a2c36; color: #c9dbe4; border-color: #2a4250; }
-}
-@media (prefers-color-scheme: dark) {
-  .direction-step[aria-current="step"] { background: #163a2a; }
 }
