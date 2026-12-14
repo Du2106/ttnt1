@@ -1,6 +1,6 @@
 import { prepareGraph, findRoute, nearestNode } from "./routing.js";
 import { withEntrances } from "./entrances.js";
-import { getDevicePosition, locationErrorMessage } from "./location.js";
+import { watchDevicePosition, placeAt, locationErrorMessage } from "./location.js";
 import { createPlayback } from "./simulation.js";
 import { createDataService, validateDataset } from "./data-service.js";
 import { buildDirections, directionLabels, bearing } from "./directions.js";
@@ -23,6 +23,10 @@ let data,
   routeLayer,
   networkLayer,
   gpsMarker,
+  gpsAccuracy,
+  stopTracking = null,
+  centeredOnGps = false,
+  gpsHadFix = false,
   currentResult,
   currentGps = null,
   filter = "all",
@@ -771,7 +775,7 @@ async function init(snapshot = null, live = false) {
     if (previous) {
       for (const [kind, point] of [["map", mapStart], ["gps", currentGps?.point]]) {
         if (!point) continue;
-        const near = nearestNode(baseGraph, point);
+        const near = kind === "gps" ? gpsStart(point) : nearestNode(baseGraph, point);
         if (!near.node || near.distance > 150) {
           if (kind === "map") mapStart = null;
           else currentGps = null;
@@ -1054,7 +1058,10 @@ async function init(snapshot = null, live = false) {
     if (previous) {
       if (previous.background) switchBackground(previous.background);
       map.setView(previous.center, previous.zoom);
-      if (gpsMarker && currentGps) gpsMarker.addTo(map);
+      if (gpsMarker && stopTracking) {
+        gpsAccuracy.addTo(map);
+        gpsMarker.addTo(map);
+      }
       syncPickedMarker();
       if (previous.routed) {
         const valid = $("start").value === previous.start && $("goal").value === previous.goal;
@@ -1239,92 +1246,139 @@ function discardGpsStart() {
     if (used) reset();
   }
 }
-$("gps").onclick = async () => {
-  setMapMode("");
-  $("gps").disabled = true;
-  $("gps").textContent = "◎ Đang lấy vị trí…";
-  $("location-help").hidden = true;
-  status("Đang lấy vị trí. Nếu trình duyệt hỏi, hãy cho phép truy cập Vị trí.");
-  try {
-    const position = await getDevicePosition({
-      geolocation: navigator.geolocation,
-      secureContext: window.isSecureContext,
-      onRetry: () =>
-        status("Đang thử cách định vị dự phòng. Vui lòng chờ tối đa 25 giây…"),
+// Điểm xuất phát cho vị trí GPS: khi đang đứng trong một tòa nhà, dùng lối vào
+// của chính tòa đó thay vì nút đường ngoài trời gần nhất (thường là con đường
+// phía trước tòa nhà).
+function gpsStart(point) {
+  const inside = placeAt(data, point);
+  const node = inside && baseGraph.nodes.get(inside.nodeId);
+  if (node) return { node, distance: 0, inside };
+  return { ...nearestNode(baseGraph, point), inside: null };
+}
+function drawGps({ lat, lng, accuracy }) {
+  if (!gpsMarker) {
+    gpsAccuracy = L.circle([lat, lng], {
+      radius: accuracy,
+      color: "#1678df",
+      weight: 1,
+      fillColor: "#1678df",
+      fillOpacity: 0.12,
+      interactive: false,
     });
-    const point = {
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-      },
-      accuracy = position.coords.accuracy;
-    if (
-      !Number.isFinite(point.lat) ||
-      !Number.isFinite(point.lng) ||
-      Math.abs(point.lat) > 90 ||
-      Math.abs(point.lng) > 180 ||
-      !Number.isFinite(accuracy) ||
-      accuracy < 0
-    )
-      throw { code: 2 };
-    gpsMarker?.remove();
-    gpsMarker = L.circleMarker([point.lat, point.lng], {
+    gpsMarker = L.circleMarker([lat, lng], {
       radius: 8,
       fillColor: "#1678df",
       fillOpacity: 1,
       color: "white",
       weight: 3,
-    })
-      .addTo(map)
-      .bindPopup(
-        "Vị trí thiết bị · sai số khoảng " + Math.round(accuracy) + " m",
-      );
-    map.setView([point.lat, point.lng], accuracy > 150 ? 14 : 18);
-    const near = nearestNode(baseGraph, point);
-    if (accuracy > 150) {
-      discardGpsStart();
-      status(
-        "Đã nhận vị trí gần đúng nhưng sai số khoảng " +
-          fmt(accuracy) +
-          ", chưa đủ chính xác để chọn đường trong trường. Hãy chọn điểm đầu thủ công hoặc thử lại trên thiết bị có định vị chính xác hơn.",
-        true,
-      );
-      $("location-help").hidden = false;
-      return;
-    }
-    if (!near.node || near.distance > 150) {
-      discardGpsStart();
-      status(
-        "Đã lấy được vị trí, sai số khoảng " +
-          Math.round(accuracy) +
-          " m. Vị trí nằm ngoài mạng đường khuôn viên (cách " +
-          fmt(near.distance) +
-          "). Hãy chọn điểm bắt đầu trong trường để tìm đường.",
-        true,
-      );
-      return;
-    }
-    currentGps = { ...near, point };
-    if (!$("start").querySelector('option[value="gps"]'))
-      $("start").add(new Option("Vị trí của tôi", "gps"));
+    }).bindPopup("");
+  }
+  gpsAccuracy.setLatLng([lat, lng]).setRadius(accuracy).addTo(map);
+  gpsMarker.setLatLng([lat, lng]).addTo(map);
+}
+function stopGps(message) {
+  stopTracking?.();
+  stopTracking = null;
+  gpsMarker?.remove();
+  gpsAccuracy?.remove();
+  $("gps").textContent = "◎ Vị trí của tôi";
+  $("gps").setAttribute("aria-pressed", "false");
+  if (message) status(message);
+}
+function onGpsUpdate(fix) {
+  if (!stopTracking || !map) return;
+  const point = { lat: fix.lat, lng: fix.lng },
+    accuracy = fix.accuracy;
+  drawGps(fix);
+  gpsHadFix = true;
+  if (!centeredOnGps) {
+    map.setView([point.lat, point.lng], accuracy > 150 ? 15 : 19);
+    centeredOnGps = true;
+  }
+  const near = gpsStart(point);
+  gpsMarker.setPopupContent(
+    (near.inside ? "Bạn đang ở trong " + title(near.inside) + " · " : "Vị trí thiết bị · ") +
+      "sai số khoảng " + Math.round(accuracy) + " m",
+  );
+  if (accuracy > 150) {
+    discardGpsStart();
+    status(
+      "Đang theo dõi vị trí nhưng sai số khoảng " +
+        fmt(accuracy) +
+        ", chưa đủ chính xác để chọn đường. Hãy đứng gần cửa sổ hoặc ra ngoài trời ít phút, hoặc chọn điểm đầu thủ công.",
+      true,
+    );
+    $("location-help").hidden = false;
+    return;
+  }
+  if (!near.node || near.distance > 150) {
+    discardGpsStart();
+    status(
+      "Đang theo dõi vị trí (sai số khoảng " +
+        Math.round(accuracy) +
+        " m). Vị trí nằm ngoài mạng đường khuôn viên (cách " +
+        fmt(near.distance) +
+        ").",
+      true,
+    );
+    return;
+  }
+  $("location-help").hidden = true;
+  const previousNode = currentGps?.node.id;
+  currentGps = { ...near, point };
+  if (!$("start").querySelector('option[value="gps"]'))
+    $("start").add(new Option("Vị trí của tôi", "gps"));
+  if (!previousNode) {
     $("start").value = "gps";
     syncPickedMarker();
     reset();
-    status(
-      "Đã lấy vị trí, sai số khoảng " +
-        Math.round(accuracy) +
-        " m. Điểm đường gần nhất cách " +
-        fmt(near.distance) +
-        ".",
-    );
-  } catch (error) {
+  } else if (
+    $("start").value === "gps" &&
+    currentResult &&
+    previousNode !== near.node.id
+  )
+    renderRoute({ fit: false, reveal: false });
+  status(
+    (near.inside
+      ? "Bạn đang ở trong " + title(near.inside) + "; tuyến sẽ bắt đầu từ lối vào của tòa. "
+      : "Điểm đường gần nhất cách " + fmt(near.distance) + ". ") +
+      "Đang theo dõi trực tiếp, sai số khoảng " +
+      Math.round(accuracy) +
+      " m.",
+  );
+}
+$("gps").onclick = () => {
+  if (stopTracking) {
     discardGpsStart();
-    status(locationErrorMessage(error), true);
-    $("location-help").hidden = false;
-    $("location-help").open = true;
-  } finally {
-    $("gps").disabled = false;
-    $("gps").textContent = "◎ Vị trí của tôi";
+    stopGps("Đã dừng theo dõi vị trí.");
+    return;
   }
+  setMapMode("");
+  centeredOnGps = gpsHadFix = false;
+  $("location-help").hidden = true;
+  $("gps").textContent = "◉ Dừng theo dõi vị trí";
+  $("gps").setAttribute("aria-pressed", "true");
+  status("Đang lấy vị trí. Nếu trình duyệt hỏi, hãy cho phép truy cập Vị trí.");
+  const watch = {};
+  stopTracking = () => watch.stop?.();
+  watch.stop = watchDevicePosition({
+    geolocation: navigator.geolocation,
+    secureContext: window.isSecureContext,
+    onUpdate: onGpsUpdate,
+    onError: (error) => {
+      // Mất tín hiệu tạm thời khi đã có vị trí (hay gặp trong nhà): giữ vị trí
+      // cũ và tiếp tục chờ; chỉ dừng khi quyền vị trí bị thu hồi.
+      if (gpsHadFix && error.code !== 1) {
+        status("Tạm mất tín hiệu vị trí, đang giữ vị trí gần nhất và chờ tín hiệu mới…");
+        return;
+      }
+      discardGpsStart();
+      stopGps();
+      status(locationErrorMessage(error), true);
+      $("location-help").hidden = false;
+      $("location-help").open = true;
+    },
+  });
 };
 $("download").onclick = () => {
   if (!currentResult) return;
