@@ -2,7 +2,7 @@ import { prepareGraph, findRoute, nearestNode } from "./routing.js";
 import { withEntrances } from "./entrances.js";
 import { getDevicePosition, locationErrorMessage } from "./location.js";
 import { createPlayback } from "./simulation.js";
-import { createDataService } from "./data-service.js";
+import { createDataService, validateDataset } from "./data-service.js";
 import { buildDirections, directionLabels, bearing } from "./directions.js";
 import { explainFrame, explainRoute, explainBfsRoute } from "./route-explanation.js";
 import { createLiveSync, subscribeToCampus } from "./live-sync.js";
@@ -725,10 +725,29 @@ function updateClosures(message) {
       status(message + " Tuyến đã được tính lại theo trạng thái đường mới.");
   } else status(message + " Bấm Tìm đường để tính tuyến.");
 }
+function cachedMap() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("campus:" + service.connection.url));
+    if (!saved?.revision || Date.now() - saved.time > 86400000) return null;
+    validateDataset(saved.data);
+    return saved;
+  } catch {
+    return null;
+  }
+}
+function rememberMap(snapshot) {
+  try {
+    localStorage.setItem("campus:" + service.connection.url,
+      JSON.stringify({ data: snapshot.data, revision: snapshot.revision, time: Date.now() }));
+  } catch {
+    return;
+  }
+}
 async function init(snapshot = null, live = false) {
   try {
     service ??= await createDataService();
-    snapshot ??= await service.load();
+    const cached = snapshot ? null : cachedMap();
+    snapshot ??= cached ?? await service.load();
     const previous = live && map ? { start: $("start").value, goal: $("goal").value, center: map.getCenter(), zoom: map.getZoom(), background: document.querySelector('.basemap-switch [aria-pressed="true"]')?.id.replace("basemap-", ""), routed: Boolean(currentResult), simulation: !$("simulation").hidden, playing: $("sim-play").dataset.playing === "true" } : null;
     if (live) {
       setMapMode("");
@@ -1050,7 +1069,8 @@ async function init(snapshot = null, live = false) {
         } else status("Dữ liệu vừa cập nhật; điểm đã chọn không còn hợp lệ. Hãy chọn lại hai điểm.", true);
       }
     }
-    if (!liveSync) startLiveUpdates(snapshot.revision);
+    if (!cached) rememberMap(snapshot);
+    if (!liveSync) startLiveUpdates(snapshot.revision, Boolean(cached));
   } catch (error) {
     if (live) throw error;
     status(
@@ -1059,17 +1079,30 @@ async function init(snapshot = null, live = false) {
     );
   }
 }
-function startLiveUpdates(revision) {
+function startLiveUpdates(revision, checkingCache) {
+  if (checkingCache) $("live-status").textContent = "Đang hiển thị bản đã lưu và kiểm tra cập nhật…";
   liveSync = createLiveSync({
-    load: (known) => service.loadIfChanged(known),
+    load: async (known) => {
+      if (!checkingCache) return service.loadIfChanged(known);
+      const latest = await service.load();
+      if (!latest.data) throw Error("Thiếu dữ liệu bản đồ");
+      checkingCache = false;
+      if (latest.revision === known) rememberMap(latest);
+      return latest;
+    },
     subscribe: (change, state) => subscribeToCampus(service, change, state),
     revision,
     onData: (snapshot) => init(snapshot, true),
     onState: (state) => {
+      if (checkingCache) {
+        if (state === "error") $("live-status").textContent = "Đang dùng bản đã lưu. Chưa kiểm tra được cập nhật.";
+        return;
+      }
       $("live-status").dataset.state = state;
       $("live-status").textContent = state === "live" ? "● Đang nhận cập nhật trực tiếp" : state === "error" ? "● Mất kết nối cập nhật · sẽ thử lại" : "● Đang kết nối lại · kiểm tra dự phòng mỗi 30 giây";
     },
   });
+  if (checkingCache) void liveSync.refresh();
 }
 window.addEventListener("online", () => liveSync?.refresh());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) liveSync?.refresh(); });

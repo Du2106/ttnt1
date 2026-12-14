@@ -33,4 +33,23 @@ await writeFile(
   "dist/config.json",
   JSON.stringify({ supabaseUrl, supabaseKey }),
 );
+for (const page of ["index", "admin"]) {
+  const path = `dist/${page}.html`;
+  const html = await readFile(path, "utf8");
+  const config = JSON.stringify({ supabaseUrl, supabaseKey }).replaceAll("<", "\\u003c");
+  const modules = page === "index"
+    ? ["routing", "data-service", "live-sync", "entrances", "location", "simulation", "directions", "route-explanation", "motion"]
+    : ["routing", "data-service", "live-sync"];
+  const preload = modules.map(name => `<link rel="modulepreload" href="js/${name}.js" />`).join("\n    ");
+  const startup = `<script>
+      window.mapConfig = ${config};
+      window.initialCampus = fetch(window.mapConfig.supabaseUrl + "/rest/v1/map_settings?id=eq.campus&select=data,updated_at", {
+        headers: { apikey: window.mapConfig.supabaseKey },
+        cache: "no-store", signal: AbortSignal.timeout(15000)
+      }).catch(() => null);
+    </script>
+    ${preload}`;
+  await writeFile(path, html.replace("</title>", "</title>\n    " + startup)
+    .replace('<script defer src="vendor/supabase.js"></script>', ""));
+}
 console.log("Built dist. Map dataset is loaded from Supabase.");

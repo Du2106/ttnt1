@@ -74,7 +74,7 @@ export function validateDataset(data) {
 }
 
 export async function createDataService({ fetcher = fetch, config } = {}) {
-  config ??= await (await fetcher("config.json")).json();
+  config ??= globalThis.mapConfig ?? await (await fetcher("config.json")).json();
   const url = config.supabaseUrl?.replace(/\/$/, "") || "";
   const key = config.supabaseKey || "";
   const configured = Boolean(url && key);
@@ -89,7 +89,12 @@ export async function createDataService({ fetcher = fetch, config } = {}) {
     { token, method = "GET", body, headers = {} } = {},
   ) {
     if (!configured) throw Error("Chưa cấu hình Supabase.");
-    const response = await fetcher(url + path, {
+    let initial;
+    if (config === globalThis.mapConfig && path === "/rest/v1/map_settings?id=eq.campus&select=data,updated_at") {
+      initial = globalThis.initialCampus;
+      delete globalThis.initialCampus;
+    }
+    const response = (initial && await initial) ?? await fetcher(url + path, {
       method,
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
