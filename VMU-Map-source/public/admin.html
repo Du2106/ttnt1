@@ -104,6 +104,12 @@
                   <option>Thể thao</option>
                   <option>Cảnh quan</option>
                   <option>Cổng</option>
+                  <option>Căng tin</option>
+                  <option>Ký túc xá</option>
+                  <option>Nhà xe</option>
+                  <option>Y tế</option>
+                  <option>Nhà vệ sinh</option>
+                  <option>Tiện ích</option>
                 </select></label
               >
               <div class="two-cols">
@@ -132,6 +138,25 @@
                   id="place-arrival"
                   maxlength="250"
                   placeholder="Ví dụ: Đường phía trước tòa A4"
+              /></label
+              ><label
+                >Mô tả (khoa, phòng ban, công năng)<textarea
+                  id="place-description"
+                  maxlength="600"
+                  rows="3"
+                  placeholder="Ví dụ: Khoa Công nghệ thông tin; phòng 301–310; thư viện điện tử tầng 2"
+                ></textarea></label
+              >
+              <div class="two-cols">
+                <label
+                  >Số tầng<input id="place-floors" type="number" min="0" max="60" step="1"
+                /></label>
+                <label
+                  >Giờ mở cửa<input id="place-hours" maxlength="80" placeholder="7:00–21:00"
+                /></label>
+              </div>
+              <label
+                >Ảnh (đường dẫn https)<input id="place-photo" type="url" maxlength="500" placeholder="https://…"
               /></label>
               <label>Thao tác khi bấm bản đồ
                 <select id="map-edit-mode">
@@ -184,6 +209,11 @@
             <tbody id="road-list"></tbody>
           </table>
         </div>
+      </section>
+      <section class="card">
+        <h2>Thông báo trên bản đồ</h2>
+        <p class="hint">Mỗi dòng là một thông báo, hiện ở đầu bản đồ cho mọi người (ví dụ: “Đường sau A4 đang sửa đến 20/12”). Để trống để ẩn. Bấm Lưu trực tuyến để áp dụng.</p>
+        <textarea id="notices" rows="3" maxlength="1500" disabled></textarea>
       </section>
       <section class="card publish">
         <div>

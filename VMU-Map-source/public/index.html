@@ -8,7 +8,15 @@
       content="Bản đồ và tìm đường đi bộ tại Đại học Hàng hải Việt Nam bằng thuật toán A*."
     />
     <title>VMU Map · Bản đồ khuôn viên</title>
+    <meta name="theme-color" content="#073b55" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="VMU Map · Bản đồ khuôn viên Đại học Hàng hải Việt Nam" />
+    <meta property="og:description" content="Tìm tòa nhà, phòng học và đường đi bộ trong khuôn viên trường." />
+    <meta property="og:image" content="https://ttnt1.vercel.app/assets/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="assets/vmu-logo.png" />
+    <link rel="apple-touch-icon" href="assets/icon-192.png" />
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
     <link rel="stylesheet" href="css/style.css" />
     <script defer src="vendor/leaflet/leaflet.js"></script>
@@ -61,7 +69,7 @@
           ><input
             id="search"
             type="search"
-            placeholder="Tìm tên tòa nhà, thư viện…"
+            placeholder="Tìm tòa nhà, thư viện hoặc phòng (A4-301)…"
             autocomplete="off"
             aria-label="Tìm địa điểm"
           />
@@ -251,10 +259,7 @@
             <span id="place-count"></span>
           </div>
           <div class="filters" id="filters">
-            <button class="active" data-filter="all">Tất cả</button
-            ><button data-filter="Tòa nhà">Tòa nhà</button
-            ><button data-filter="Thư viện">Thư viện</button
-            ><button data-filter="Thể thao">Thể thao</button>
+            <button class="active" data-filter="all">Tất cả</button>
           </div>
           <div id="places" class="places"></div>
         </section>
@@ -271,6 +276,11 @@
       </aside>
       <section class="map-panel" aria-label="Bản đồ khuôn viên">
         <div id="map"></div>
+        <div id="notice-banner" class="notice-banner" role="status" hidden></div>
+        <div id="nav-banner" class="nav-banner" role="status" aria-live="polite" hidden>
+          <span id="nav-icon" class="nav-icon" aria-hidden="true">↑</span>
+          <div><strong id="nav-text"></strong><small id="nav-sub"></small></div>
+        </div>
         <section id="astar-map-card" class="astar-map-card" hidden aria-label="Giá trị A star tại nút đang xét">
           <div class="section-title"><strong id="astar-node">A* đang xét</strong><button id="astar-card-close" aria-label="Ẩn mô phỏng trên bản đồ">✕</button></div>
           <div class="astar-values"><span><b id="metric-g">g</b><output id="astar-g">—</output><small id="hint-g">Đã đi từ đầu</small></span><span><b id="metric-h">h</b><output id="astar-h">—</output><small id="hint-h">Ước lượng tới đích</small></span><span><b id="metric-f">f = g + h</b><output id="astar-f">—</output><small id="hint-f">Ưu tiên nhỏ nhất</small></span></div>
@@ -302,7 +312,8 @@
           </button>
         </div>
         <div class="map-toolbar">
-          <button id="fit" aria-label="Xem toàn bộ khuôn viên">⌖</button
+          <button id="map-expand" aria-pressed="false" aria-label="Phóng to bản đồ">⤢</button
+          ><button id="fit" aria-label="Xem toàn bộ khuôn viên">⌖</button
           ><button
             id="network"
             aria-pressed="false"
@@ -337,6 +348,30 @@
         </div>
       </section>
     </main>
+    <dialog id="share-dialog" class="share-dialog">
+      <div class="section-title">
+        <h2 id="share-title">Chia sẻ địa điểm</h2>
+        <button id="close-share" aria-label="Đóng">✕</button>
+      </div>
+      <label for="share-link">Link chỉ đường đến đây</label>
+      <div class="share-row">
+        <input id="share-link" readonly />
+        <button id="copy-share" class="secondary">Sao chép</button>
+      </div>
+      <button id="native-share" class="primary" hidden>Chia sẻ qua ứng dụng…</button>
+      <div class="qr-grid">
+        <figure>
+          <div id="qr-to" class="qr"></div>
+          <figcaption>Quét để được chỉ đường <b>đến</b> đây</figcaption>
+          <a id="qr-to-download" download>Tải mã QR</a>
+        </figure>
+        <figure>
+          <div id="qr-from" class="qr"></div>
+          <figcaption>Dán tại sảnh tòa: quét để tìm đường <b>từ</b> đây</figcaption>
+          <a id="qr-from-download" download>Tải mã QR</a>
+        </figure>
+      </div>
+    </dialog>
     <dialog id="info-dialog">
       <div class="section-title">
         <h2>Về bản đồ này</h2>

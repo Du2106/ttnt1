@@ -7,6 +7,17 @@ import { buildDirections, directionLabels, bearing } from "./directions.js";
 import { explainFrame, explainRoute, explainBfsRoute } from "./route-explanation.js";
 import { createLiveSync, subscribeToCampus } from "./live-sync.js";
 import { createProgressAnimation } from "./motion.js";
+import { haversine } from "./routing.js";
+import {
+  parseRoomQuery,
+  findBuildingByCode,
+  readRouteParams,
+  shareUrl,
+  createIdList,
+  progressOnRoute,
+  visibleLabels,
+  safeImageUrl,
+} from "./extras.js";
 const $ = (id) => document.getElementById(id);
 const tooltipText = (text) => {
   const el = document.createElement("span");
@@ -42,6 +53,16 @@ let baseGraph,
   networkVisible = false,
   blockedEdges = new Set();
 const buildingLayers = new Map();
+const safeStorage = (() => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})();
+const recentPlaces = createIdList(safeStorage, "vmu:recent", 8);
+const favoritePlaces = createIdList(safeStorage, "vmu:favorites", 50);
+let routeParamsApplied = false;
 let service, liveSync, lastFrame = null;
 const motion = createProgressAnimation();
 const simulationNodes = new Map(), simulationEdges = new Map();
@@ -93,6 +114,7 @@ function reset() {
   routeLine = [];
   currentResult = null;
   $("result").hidden = true;
+  $("nav-banner").hidden = true;
   refreshBuildings();
 }
 function endpoint(which) {
@@ -121,29 +143,76 @@ function options() {
   $("start").value = first.id;
   $("goal").value = goal.id;
 }
-function list() {
-  const query = normalize($("search").value);
-  const found = data.places.filter(
-    (p) =>
-      (filter === "all" || p.category === filter) &&
-      normalize(p.name).includes(query),
+const FIXED_FILTERS = [
+  ["fav", "★ Đã lưu"],
+  ["recent", "Gần đây"],
+  ["near", "◎ Gần tôi"],
+];
+function renderFilters() {
+  const categories = [...new Set(data.places.map((p) => p.category))];
+  const values = new Set(["all", ...categories, ...FIXED_FILTERS.map(([v]) => v)]);
+  if (!values.has(filter)) filter = "all";
+  $("filters").replaceChildren(
+    ...[["all", "Tất cả"], ...categories.map((c) => [c, c]), ...FIXED_FILTERS].map(([value, label]) => {
+      const b = document.createElement("button");
+      b.dataset.filter = value;
+      b.textContent = label;
+      b.classList.toggle("active", value === filter);
+      return b;
+    }),
   );
+}
+const placeSymbol = (p) =>
+  ({ "Thư viện": "▤", "Thể thao": "◉", "Căng tin": "☕", "Ký túc xá": "⌂", "Nhà xe": "P", "Y tế": "✚", "Nhà vệ sinh": "WC", "Cổng": "⛩", "Cảnh quan": "❀" })[p.category] || "▥";
+function searchResults() {
+  const raw = $("search").value;
+  const room = parseRoomQuery(raw);
+  const building = room && findBuildingByCode(data.places, room.building);
+  if (building) return { room, found: [building] };
+  const query = normalize(raw);
+  return {
+    room: null,
+    found: data.places.filter(
+      (p) =>
+        normalize(p.name).includes(query) ||
+        normalize(p.mapLabel || "").includes(query) ||
+        normalize(p.description || "").includes(query),
+    ),
+  };
+}
+function list() {
+  const { room, found: matches } = searchResults();
+  let found = matches;
+  let distances = null;
+  if (filter === "fav") found = found.filter((p) => favoritePlaces.has(p.id));
+  else if (filter === "recent") {
+    const order = recentPlaces.get();
+    found = found.filter((p) => order.includes(p.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  } else if (filter === "near") {
+    if (currentGps) {
+      distances = new Map(found.map((p) => [p.id, haversine(currentGps.point, p)]));
+      found = [...found].sort((a, b) => distances.get(a.id) - distances.get(b.id));
+    }
+  } else if (filter !== "all") found = found.filter((p) => p.category === filter);
   $("places").replaceChildren();
   $("place-count").textContent = found.length;
   for (const p of found) {
+    const row = document.createElement("div");
+    row.className = "place-row";
     const button = document.createElement("button");
     button.className = "place";
     const symbol = document.createElement("span");
     symbol.className = "place-symbol";
-    symbol.textContent =
-      p.category === "Thư viện" ? "▤" : p.category === "Thể thao" ? "◉" : "▥";
+    symbol.textContent = placeSymbol(p);
     const text = document.createElement("span"),
       name = document.createElement("strong"),
       sub = document.createElement("small");
     name.textContent = title(p);
-    sub.textContent =
-      p.category +
-      (p.annotationSource ? " · ghi chú công năng" : " · dữ liệu OSM");
+    sub.textContent = distances
+      ? fmt(distances.get(p.id)) + " · " + p.category
+      : p.description
+        ? p.description.split(/[;\n]/)[0]
+        : p.category + (p.annotationSource ? " · ghi chú công năng" : " · dữ liệu OSM");
     text.append(name, sub);
     const chevron = document.createElement("span");
     chevron.className = "chevron";
@@ -154,20 +223,38 @@ function list() {
       map.setView([p.lat, p.lng], 18);
       markers.get(p.id)?.openPopup();
     };
-    $("places").append(button);
+    const star = document.createElement("button");
+    star.className = "favorite";
+    const favorite = favoritePlaces.has(p.id);
+    star.textContent = favorite ? "★" : "☆";
+    star.setAttribute("aria-pressed", String(favorite));
+    star.setAttribute("aria-label", (favorite ? "Bỏ lưu " : "Lưu ") + title(p));
+    star.onclick = () => {
+      favoritePlaces.toggle(p.id);
+      list();
+    };
+    row.append(button, star);
+    $("places").append(row);
   }
   if (!found.length) {
     const e = document.createElement("p");
     e.className = "empty";
-    e.textContent = "Không tìm thấy địa điểm. Thử tên như A6 hoặc thư viện.";
+    e.textContent =
+      filter === "fav"
+        ? "Chưa lưu địa điểm nào. Bấm ☆ cạnh một địa điểm để lưu."
+        : filter === "recent"
+          ? "Chưa có địa điểm tìm gần đây."
+          : "Không tìm thấy địa điểm. Thử tên như A6, thư viện hoặc phòng A4-301.";
     $("places").append(e);
   }
+  if (filter === "near" && !currentGps)
+    status("Bấm “Vị trí của tôi” để sắp xếp địa điểm theo khoảng cách từ bạn.");
+  if (room && matches.length)
+    status(`Phòng ${room.room} ở tầng ${room.floor} của ${title(matches[0])}. Bấm Tìm đường để đi đến tòa này.`);
   const old = $("goal").value;
   $("goal").replaceChildren();
-  for (const p of data.places.filter((p) => normalize(p.name).includes(query)))
-    $("goal").add(new Option(title(p), p.id));
-  if ([...$("goal").options].some((o) => o.value === old))
-    $("goal").value = old;
+  for (const p of matches) $("goal").add(new Option(title(p), p.id));
+  if ([...$("goal").options].some((o) => o.value === old)) $("goal").value = old;
 }
 function choose(id, which) {
   setMapMode("");
@@ -254,7 +341,17 @@ function renderRoute({ fit = true, reveal = true } = {}) {
       opacity: 1,
       interactive: false,
     }).addTo(routeLayer);
+    L.polyline(line, {
+      color: "#ffffff",
+      weight: 3,
+      opacity: 0.9,
+      dashArray: "2 16",
+      lineCap: "round",
+      className: "route-flow",
+      interactive: false,
+    }).addTo(routeLayer);
   }
+  if (place(b.id)) recentPlaces.push(b.id);
   for (const [n, type, label] of [
     [graph.nodes.get(a.nodeId), "start", "A"],
     [graph.nodes.get(b.nodeId), "goal", "B"],
@@ -729,10 +826,10 @@ function updateClosures(message) {
       status(message + " Tuyến đã được tính lại theo trạng thái đường mới.");
   } else status(message + " Bấm Tìm đường để tính tuyến.");
 }
-function cachedMap() {
+function cachedMap({ allowStale = false } = {}) {
   try {
     const saved = JSON.parse(localStorage.getItem("campus:" + service.connection.url));
-    if (!saved?.revision || Date.now() - saved.time > 86400000) return null;
+    if (!saved?.revision || (!allowStale && Date.now() - saved.time > 86400000)) return null;
     validateDataset(saved.data);
     return saved;
   } catch {
@@ -751,7 +848,17 @@ async function init(snapshot = null, live = false) {
   try {
     service ??= await createDataService();
     const cached = snapshot ? null : cachedMap();
-    snapshot ??= cached ?? await service.load();
+    if (!snapshot && !cached) {
+      try {
+        snapshot = await service.load();
+      } catch (error) {
+        // Mất mạng: dùng bản đã lưu dù cũ hơn một ngày, nếu có.
+        snapshot = cachedMap({ allowStale: true });
+        if (!snapshot) throw error;
+        status("Đang ngoại tuyến: hiển thị bản đồ đã lưu trên máy.");
+      }
+    }
+    snapshot ??= cached;
     const previous = live && map ? { start: $("start").value, goal: $("goal").value, center: map.getCenter(), zoom: map.getZoom(), background: document.querySelector('.basemap-switch [aria-pressed="true"]')?.id.replace("basemap-", ""), routed: Boolean(currentResult), simulation: !$("simulation").hidden, playing: $("sim-play").dataset.playing === "true" } : null;
     if (live) {
       setMapMode("");
@@ -984,13 +1091,36 @@ async function init(snapshot = null, live = false) {
         const popup = document.createElement("div");
         const strong = document.createElement("strong");
         strong.textContent = p.name;
+        popup.className = "place-card";
+        const photo = safeImageUrl(p.photo);
+        if (photo) {
+          const img = document.createElement("img");
+          img.src = photo;
+          img.alt = "Ảnh " + p.name;
+          img.loading = "lazy";
+          img.referrerPolicy = "no-referrer";
+          popup.append(img);
+        }
         const description = document.createElement("div");
-        description.textContent =
-          p.arrivalLabel ||
-          p.category +
-            " · điểm đường gần nhất cách ~" +
-            p.accessDistance +
-            " m";
+        description.className = "place-card-body";
+        const facts = [
+          p.category,
+          Number.isInteger(p.floors) ? p.floors + " tầng" : null,
+          p.hours ? "Mở cửa " + p.hours : null,
+        ].filter(Boolean);
+        const meta = document.createElement("small");
+        meta.textContent = facts.join(" · ");
+        description.append(meta);
+        if (p.description) {
+          const text = document.createElement("p");
+          text.textContent = p.description;
+          description.append(text);
+        }
+        if (p.arrivalLabel) {
+          const arrival = document.createElement("small");
+          arrival.textContent = "Lối vào: " + p.arrivalLabel;
+          description.append(arrival);
+        }
         const actions = document.createElement("div");
         actions.className = "popup-actions";
         for (const [which, label] of [
@@ -1006,12 +1136,35 @@ async function init(snapshot = null, live = false) {
           };
           actions.append(button);
         }
+        const share = document.createElement("button");
+        share.className = "ghost";
+        share.textContent = "Chia sẻ · QR";
+        share.onclick = () => {
+          map.closePopup();
+          openShare(p);
+        };
+        const star = document.createElement("button");
+        star.className = "ghost";
+        const syncStar = () => {
+          const saved = favoritePlaces.has(p.id);
+          star.textContent = saved ? "★ Đã lưu" : "☆ Lưu";
+          star.setAttribute("aria-pressed", String(saved));
+        };
+        syncStar();
+        star.onclick = () => {
+          favoritePlaces.toggle(p.id);
+          syncStar();
+          list();
+        };
+        actions.append(share, star);
         popup.append(strong, description, actions);
         return popup;
       };
-      marker.bindPopup(createPopup());
+      // Chừa chỗ cho các khung nổi ở góc trên (tên trường, lớp bản đồ) và thanh dẫn đường.
+      const popupOptions = { autoPanPaddingTopLeft: [16, 190], autoPanPaddingBottomRight: [70, 110] };
+      marker.bindPopup(createPopup(), popupOptions);
       const building = buildingLayers.get(p.id);
-      if (building) building.shape.bindPopup(createPopup());
+      if (building) building.shape.bindPopup(createPopup(), popupOptions);
       markers.set(p.id, marker);
     }
     refreshBuildings();
@@ -1049,8 +1202,12 @@ async function init(snapshot = null, live = false) {
     }
     $("data-count").textContent =
       data.places.length + " địa điểm · " + data.nodes.length + " nút";
+    renderFilters();
     list();
     status("Chọn hai địa điểm hoặc bấm vào điểm trên bản đồ.");
+    showNotices();
+    map.on("zoomend moveend resize", declutterLabels);
+    declutterLabels();
     $("find").disabled = false;
     $("gps").disabled = false;
     $("pick-start").disabled = false;
@@ -1076,6 +1233,7 @@ async function init(snapshot = null, live = false) {
         } else status("Dữ liệu vừa cập nhật; điểm đã chọn không còn hợp lệ. Hãy chọn lại hai điểm.", true);
       }
     }
+    if (!previous) applyRouteParams();
     if (!cached) rememberMap(snapshot);
     if (!liveSync) startLiveUpdates(snapshot.revision, Boolean(cached));
   } catch (error) {
@@ -1197,8 +1355,8 @@ for (const id of ["start", "goal"])
 $("search").oninput = () => {
   if (!data) return;
   reset();
-  list();
   status("Chọn điểm đến trong kết quả tìm kiếm rồi bấm Tìm đường.");
+  list();
 };
 $("filters").onclick = (e) => {
   const b = e.target.closest("button");
@@ -1338,6 +1496,9 @@ function onGpsUpdate(fix) {
     previousNode !== near.node.id
   )
     renderRoute({ fit: false, reveal: false });
+  updateNavigation(point, accuracy);
+  if (filter === "near") list();
+  if ($("start").value === "gps" && currentResult) return;
   status(
     (near.inside
       ? "Bạn đang ở trong " + title(near.inside) + "; tuyến sẽ bắt đầu từ lối vào của tòa. "
@@ -1396,3 +1557,130 @@ $("download").onclick = () => {
 $("about").onclick = () => $("info-dialog").showModal();
 $("close-info").onclick = () => $("info-dialog").close();
 init();
+
+function declutterLabels() {
+  if (!map) return;
+  const priority = new Set([$("start").value, $("goal").value]);
+  const rects = [];
+  const elements = new Map();
+  for (const [id, marker] of markers) {
+    const el = marker.getTooltip()?.getElement();
+    if (!el) continue;
+    el.classList.remove("label-hidden");
+    const r = el.getBoundingClientRect();
+    if (!r.width) continue;
+    elements.set(id, el);
+    rects.push({ id, left: r.left, right: r.right, top: r.top, bottom: r.bottom, priority: priority.has(id) ? 1 : 0 });
+  }
+  const visible = visibleLabels(rects);
+  for (const [id, el] of elements) el.classList.toggle("label-hidden", !visible.has(id));
+}
+function showNotices() {
+  const notices = Array.isArray(data.notices) ? data.notices : [];
+  $("notice-banner").hidden = !notices.length;
+  $("notice-banner").replaceChildren(
+    ...notices.map((text) => {
+      const p = document.createElement("p");
+      p.textContent = "📢 " + text;
+      return p;
+    }),
+  );
+}
+function applyRouteParams() {
+  if (routeParamsApplied) return;
+  routeParamsApplied = true;
+  const { from, to } = readRouteParams(location.search);
+  const fromPlace = from && place(from),
+    toPlace = to && place(to);
+  if (fromPlace) $("start").value = fromPlace.id;
+  if (toPlace) {
+    $("goal").value = toPlace.id;
+    map.setView([toPlace.lat, toPlace.lng], 18);
+  }
+  syncPickedMarker();
+  if (fromPlace && toPlace) renderRoute();
+  else if (fromPlace)
+    status("Bạn đang ở " + title(fromPlace) + ". Chọn nơi muốn đến rồi bấm Tìm đường.");
+  else if (toPlace)
+    status("Điểm đến: " + title(toPlace) + ". Bấm “Vị trí của tôi” hoặc chọn điểm bắt đầu, rồi bấm Tìm đường.");
+}
+function updateNavigation(point, accuracy) {
+  if ($("start").value !== "gps" || !currentResult || routeLine.length < 1) {
+    $("nav-banner").hidden = true;
+    return;
+  }
+  const progress = progressOnRoute(point, routeLine);
+  const remaining = progress.remaining + (endpoint("goal")?.accessDistance || 0);
+  const first = $("steps").querySelector(".direction-step");
+  $("nav-banner").hidden = false;
+  $("nav-banner").classList.toggle("off-route", progress.offRoute > Math.max(30, accuracy));
+  if (remaining <= Math.max(15, accuracy / 2)) {
+    $("nav-icon").textContent = "⚑";
+    $("nav-text").textContent = "Bạn đã đến " + (endpoint("goal")?.name || "nơi");
+    $("nav-sub").textContent = "Sai số vị trí khoảng " + Math.round(accuracy) + " m";
+    status("Bạn đã đến nơi.");
+    return;
+  }
+  $("nav-icon").textContent = first?.querySelector(".direction-icon")?.textContent || "↑";
+  const label = first?.querySelector("strong")?.textContent || "Đi theo tuyến";
+  const road = first?.querySelector("small")?.textContent;
+  $("nav-text").textContent = label + (road ? " · " + road : "");
+  $("nav-sub").textContent =
+    progress.offRoute > Math.max(30, accuracy)
+      ? "Bạn đang lệch khỏi tuyến, đang tính lại…"
+      : "Còn " + fmt(remaining) + " · khoảng " + Math.max(1, Math.ceil(remaining / 80)) + " phút";
+  first?.setAttribute("aria-current", "step");
+  status("Đang dẫn đường trực tiếp. Còn " + fmt(remaining) + ".");
+}
+let qrModule = null;
+async function renderQr(target, link, filename) {
+  qrModule ??= await import("../vendor/qrcode.js");
+  const qrcode = qrModule.default ?? qrModule.qrcode;
+  const qr = qrcode(0, "M");
+  qr.addData(link);
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
+  $(target).innerHTML = svg;
+  const download = $(target + "-download");
+  URL.revokeObjectURL(download.href);
+  download.href = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  download.download = filename;
+}
+async function openShare(p) {
+  const base = location.origin + location.pathname;
+  const toLink = shareUrl(base, { to: p.id }),
+    fromLink = shareUrl(base, { from: p.id });
+  $("share-title").textContent = "Chia sẻ " + title(p);
+  $("share-link").value = toLink;
+  $("native-share").hidden = !navigator.share;
+  $("native-share").onclick = () =>
+    navigator.share({ title: "VMU Map · " + title(p), text: "Chỉ đường đến " + title(p), url: toLink }).catch(() => {});
+  $("copy-share").textContent = "Sao chép";
+  $("share-dialog").showModal();
+  try {
+    const slug = normalize(title(p)).replace(/[^a-z0-9]+/g, "-");
+    await renderQr("qr-to", toLink, "qr-den-" + slug + ".svg");
+    await renderQr("qr-from", fromLink, "qr-tu-" + slug + ".svg");
+  } catch {
+    $("qr-to").textContent = $("qr-from").textContent = "Không tạo được mã QR.";
+  }
+}
+$("copy-share").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("share-link").value);
+    $("copy-share").textContent = "Đã chép ✓";
+  } catch {
+    $("share-link").select();
+    $("copy-share").textContent = "Nhấn Ctrl+C";
+  }
+};
+$("close-share").onclick = () => $("share-dialog").close();
+$("map-expand").onclick = () => {
+  const expanded = document.body.classList.toggle("map-expanded");
+  $("map-expand").setAttribute("aria-pressed", String(expanded));
+  $("map-expand").setAttribute("aria-label", expanded ? "Thu nhỏ bản đồ" : "Phóng to bản đồ");
+  map?.invalidateSize({ pan: false });
+  if (expanded) $("map").scrollIntoView({ block: "start" });
+};
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1" || location.hostname === "localhost"))
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
