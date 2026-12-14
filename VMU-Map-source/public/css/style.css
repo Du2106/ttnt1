@@ -1068,3 +1068,168 @@ td:first-child {
     padding: 10px;
   }
 }
+
+/* ---------- Bản đồ hoàn chỉnh: yêu thích, thẻ địa điểm, chia sẻ, dẫn đường ---------- */
+.mini-compass { top: 276px; }
+.place-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #eef2f5;
+}
+.place-row .place {
+  border-bottom: 0;
+  flex: 1;
+  min-width: 0;
+}
+.favorite {
+  border: 0;
+  background: none;
+  font-size: 20px;
+  color: #d39b16;
+  padding: 8px 4px 8px 10px;
+  line-height: 1;
+}
+.favorite[aria-pressed="false"] { color: #a9bbc5; }
+.place-card { min-width: 210px; max-width: 260px; }
+.place-card img {
+  display: block;
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 8px;
+  margin-bottom: 8px;
+}
+.place-card-body small { display: block; color: var(--muted); }
+.place-card-body p { margin: 6px 0; font-size: 12px; color: #314b5a; }
+.popup-actions { flex-wrap: wrap; }
+.popup-actions button.ghost {
+  background: #eef4f7;
+  color: var(--navy);
+}
+.notice-banner {
+  position: absolute;
+  z-index: 450;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 24px;
+  max-width: min(520px, calc(100% - 420px));
+  background: #fff6df;
+  border: 1px solid #f1d58c;
+  color: #5c4300;
+  border-radius: 10px;
+  padding: 8px 14px;
+  box-shadow: 0 4px 14px #0001;
+}
+.notice-banner p { margin: 2px 0; font-size: 13px; color: inherit; }
+.nav-banner {
+  position: absolute;
+  z-index: 460;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 90px;
+  width: min(440px, calc(100% - 24px));
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  background: #0b5f3c;
+  color: white;
+  border-radius: 14px;
+  padding: 12px 16px;
+  box-shadow: 0 8px 24px #0004;
+}
+.nav-banner.off-route { background: #a35a00; }
+.nav-banner strong { display: block; font-size: 16px; }
+.nav-banner small { display: block; font-size: 13px; opacity: 0.9; margin-top: 2px; }
+.nav-icon { font-size: 30px; width: 34px; text-align: center; }
+.direction-step[aria-current="step"] { background: #e6f4ea; }
+.share-dialog label { margin-top: 6px; }
+.share-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.share-row input { min-height: 42px; font-size: 13px; }
+.share-row .secondary { white-space: nowrap; }
+.share-dialog .primary { justify-content: center; margin-bottom: 12px; }
+.qr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.qr-grid figure { margin: 0; text-align: center; }
+.qr { background: white; border-radius: 10px; border: 1px solid var(--line); padding: 6px; aspect-ratio: 1; }
+.qr svg { width: 100%; height: 100%; display: block; }
+.qr-grid figcaption { font-size: 12px; color: var(--muted); margin: 6px 0; line-height: 1.4; }
+.qr-grid a { font-size: 12px; }
+.map-label.label-hidden { visibility: hidden; }
+.route-flow { animation: route-flow 1.2s linear infinite; }
+@keyframes route-flow { to { stroke-dashoffset: -18; } }
+@media (prefers-reduced-motion: reduce) {
+  .route-flow { animation: none; }
+}
+@media (max-width: 760px) {
+  .map-panel { height: 58dvh; }
+  body.map-expanded .map-panel { height: calc(100dvh - 70px); }
+  .notice-banner {
+    top: auto;
+    bottom: 75px;
+    max-width: calc(100% - 20px);
+    width: calc(100% - 20px);
+  }
+  .nav-banner { bottom: 70px; }
+  .qr-grid { gap: 10px; }
+  .mini-compass { top: 125px; }
+}
+@media (min-width: 761px) {
+  #map-expand { display: none; }
+}
+
+/* ---------- Chế độ tối theo cài đặt thiết bị ---------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    color: #dbe7ee;
+    background: #0e1a21;
+    --navy: #7cc4e4;
+    --teal: #4fd1c5;
+    --muted: #93a9b5;
+    --line: #233641;
+  }
+  body, .header, .sidebar, .place, .result, dialog { background: #13232c; color: #dbe7ee; }
+  .header, .sidebar { border-color: var(--line); }
+  .brand, h1, h2, label, summary, .route-names, .direction-step, .direction-step strong { color: #e4eef3; }
+  p, .arrival-note, .directions-note, .step-distance, .direction-step small { color: var(--muted); }
+  input, select, textarea { background: #0f1d25; color: #e4eef3; border-color: #2a4250; }
+  .place:hover, .direction-step:hover, .direction-step[aria-pressed="true"] { background: #1a2f3a; }
+  .place-row, #steps li, .route-stats { border-color: var(--line); }
+  .place-symbol { background: #1c3340; color: #a8c6d6; }
+  .filters button { background: #1a2c36; color: #a8c0cc; }
+  .filters button.active { background: #0f3b3b; color: var(--teal); }
+  .primary { background: #1a6e8f; color: white; }
+  .primary:hover { background: #217fa3; }
+  .secondary { background: #182c36; border-color: #2c4755; color: #dbe7ee; }
+  .secondary:hover { background: #1f3846; }
+  .secondary[aria-pressed="true"] { background: #1a6e8f; }
+  .tool-panel { background: #10202a; }
+  .status.error { background: #3a1d19; color: #ffb4a6; }
+  .result { border-color: #26404f; }
+  .route-stats strong { color: #9fd5f0; }
+  .map-heading, .basemap-switch, .map-legend, .mini-compass, .map-toolbar button, .astar-map-card {
+    background: #13232cf0;
+    border-color: #2a4250;
+    color: #dbe7ee;
+  }
+  .basemap-switch button { color: #b9cdd8; }
+  .basemap-switch button[aria-pressed="true"], .map-toolbar button[aria-pressed="true"] { background: #1a6e8f; color: white; }
+  .mini-compass svg circle:first-child { fill: #13232c; stroke: #2a4250; }
+  .map-panel, .map-panel.diagram #map, .map-panel.diagram .leaflet-container { background: #1a262b; }
+  .map-panel.diagram .map-label { background: #13232cee; border-color: #13232c; color: #e4eef3; }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #13232c; color: #dbe7ee; }
+  .place-card-body p { color: #c3d4dd; }
+  .popup-actions button { background: #1a6e8f; }
+  .popup-actions button.ghost { background: #1f3846; color: #dbe7ee; }
+  .leaflet-control-zoom a, .leaflet-bar a { background: #13232c; color: #dbe7ee; border-color: #2a4250; }
+  .leaflet-control-attribution, .leaflet-control-scale-line { background: #13232ccc !important; color: #93a9b5; }
+  .notice-banner { background: #3a2f10; border-color: #6b5520; color: #ffe2a0; }
+  .favorite[aria-pressed="false"] { color: #557080; }
+  .qr { border-color: #2a4250; }
+  dialog::backdrop { background: #000a; }
+}
+@media (prefers-color-scheme: dark) {
+  .campus-tag, .icon-button, .admin-link { background: #1a2c36; color: #c9dbe4; border-color: #2a4250; }
+}
+@media (prefers-color-scheme: dark) {
+  .direction-step[aria-current="step"] { background: #163a2a; }
+}

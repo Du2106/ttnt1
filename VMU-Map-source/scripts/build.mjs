@@ -29,6 +29,7 @@ await cp("node_modules/leaflet/dist", "dist/vendor/leaflet", {
   recursive: true,
 });
 await cp("node_modules/@supabase/supabase-js/dist/umd/supabase.js", "dist/vendor/supabase.js");
+await cp("node_modules/qrcode-generator/dist/qrcode.mjs", "dist/vendor/qrcode.js");
 await writeFile(
   "dist/config.json",
   JSON.stringify({ supabaseUrl, supabaseKey }),

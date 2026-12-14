@@ -56,6 +56,21 @@ export function validateDataset(data) {
       place.accessDistance < 0
     )
       throw Error("Địa điểm không hợp lệ hoặc thiếu nút đường.");
+  const optionalText = (value, max) =>
+    value === undefined || (typeof value === "string" && value.length <= max);
+  for (const place of data.places)
+    if (
+      !optionalText(place.description, 600) ||
+      !optionalText(place.hours, 80) ||
+      !(place.photo === undefined || (typeof place.photo === "string" && /^https:\/\//.test(place.photo) && place.photo.length <= 500)) ||
+      !(place.floors === undefined || (Number.isInteger(place.floors) && place.floors >= 0 && place.floors <= 60))
+    )
+      throw Error("Thông tin mô tả địa điểm không hợp lệ (ảnh phải là đường dẫn https).");
+  if (
+    data.notices !== undefined &&
+    (!Array.isArray(data.notices) || data.notices.length > 5 || !data.notices.every((n) => typeof n === "string" && n.length > 0 && n.length <= 300))
+  )
+    throw Error("Thông báo không hợp lệ.");
   if (new Set(data.places.map((p) => p.id)).size !== data.places.length)
     throw Error("ID địa điểm bị trùng.");
   const points = (value) =>

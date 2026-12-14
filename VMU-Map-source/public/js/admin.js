@@ -72,6 +72,7 @@ function authorized() {
   $("logout").hidden = !allowed;
   $("login-panel").hidden = allowed;
   $("publish").disabled = saving || !allowed || !dirty || !data;
+  $("notices").disabled = !allowed || !data;
   $("export-data").disabled = !data;
 }
 function fill(place) {
@@ -86,6 +87,10 @@ function fill(place) {
     "place-lng": place.lng,
     "place-node": place.nodeId,
     "place-arrival": place.arrivalLabel || "",
+    "place-description": place.description || "",
+    "place-floors": place.floors ?? "",
+    "place-hours": place.hours || "",
+    "place-photo": place.photo || "",
   }))
     $(id).value = value;
   pin?.remove();
@@ -194,6 +199,7 @@ async function load(snapshot) {
   pin?.remove();
   endpointPin?.remove();
   $("place-form").reset();
+  $("notices").value = (data?.notices || []).join("\n");
   $("sync-state").textContent = "Đã kết nối";
   $("draft-status").textContent = !data
     ? "Supabase chưa có bản đồ. Đăng nhập, nhập tệp JSON rồi bấm Lưu trực tuyến."
@@ -315,7 +321,7 @@ $("new-place").onclick = () => {
   render();
 };
 function markFormEdited(event) {
-  if (!session || !event.target.matches("input, select") || event.target.id === "map-edit-mode") return;
+  if (!session || !event.target.matches("input, select, textarea") || event.target.id === "map-edit-mode") return;
   formEdited = true;
   changed();
 }
@@ -336,8 +342,14 @@ function applyPendingForm() {
       lng: Number($("place-lng").value),
       nodeId: node.id,
       arrivalLabel: $("place-arrival").value.trim(),
+      description: $("place-description").value.trim(),
+      floors: $("place-floors").value === "" ? undefined : Number($("place-floors").value),
+      hours: $("place-hours").value.trim(),
+      photo: $("place-photo").value.trim(),
       annotationSource: "Thông tin quản trị cập nhật",
     };
+    for (const key of ["description", "hours", "photo", "floors"])
+      if (next[key] === "" || next[key] === undefined) delete next[key];
     next.accessDistance = Math.round(haversine(next, node));
     if (entrance) next.entrance = { ...entrance };
     else delete next.entrance;
@@ -455,3 +467,16 @@ window.addEventListener("online", () => liveSync?.refresh());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) liveSync?.refresh(); });
 window.addEventListener("pagehide", (event) => { if (!event.persisted) liveSync?.stop(); });
 init();
+
+$("notices").oninput = () => {
+  if (!session || !data) return;
+  const notices = $("notices").value
+    .split("\n")
+    .map((line) => line.trim().slice(0, 300))
+    .filter(Boolean)
+    .slice(0, 5);
+  data = { ...data };
+  if (notices.length) data.notices = notices;
+  else delete data.notices;
+  changed();
+};

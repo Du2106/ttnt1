@@ -127,3 +127,17 @@ test("empty Supabase allows the administrator to import the first dataset", asyn
   assert.equal(options.method, "POST");
   assert.deepEqual(JSON.parse(options.body), { id: "campus", data });
 });
+
+test("validates optional place details and notices", async () => {
+  const { validateDataset } = await import("../public/js/data-service.js");
+  const { data } = await import("./fixture.mjs");
+  const withDetails = (place, extra = {}) => ({
+    ...structuredClone(data),
+    ...extra,
+    places: data.places.map((p, i) => (i === 0 ? { ...p, ...place } : p)),
+  });
+  validateDataset(withDetails({ description: "Khoa CNTT", floors: 5, hours: "7:00–21:00", photo: "https://example.com/a.jpg" }, { notices: ["Đường sau A4 đang sửa"] }));
+  assert.throws(() => validateDataset(withDetails({ photo: "javascript:alert(1)" })), /https/);
+  assert.throws(() => validateDataset(withDetails({ floors: 2.5 })));
+  assert.throws(() => validateDataset(withDetails({}, { notices: [""] })), /Thông báo/);
+});

@@ -1,0 +1,16 @@
+{
+  "name": "VMU Map · Bản đồ khuôn viên",
+  "short_name": "VMU Map",
+  "description": "Tìm tòa nhà, phòng học và đường đi bộ trong khuôn viên Đại học Hàng hải Việt Nam.",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f9fb",
+  "theme_color": "#073b55",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
